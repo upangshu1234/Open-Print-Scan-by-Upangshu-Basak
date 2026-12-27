@@ -420,7 +420,11 @@ class TestOcrWorkflowsAndCli(unittest.TestCase):
         self.assertIn("Scanners (real): 0", full_rep)
         self.assertIn("virtual test devices: 1", full_rep)
 
-        health, kind = diagnostics.system_health_summary(0, [])
+        with (
+            mock.patch("openprintscan.backends.printers.has_cups", return_value=True),
+            mock.patch("openprintscan.backends.scanners.has_sane", return_value=True),
+        ):
+            health, kind = diagnostics.system_health_summary(0, [])
         self.assertEqual(kind, "off")
         self.assertEqual(health, "No device added")
 
