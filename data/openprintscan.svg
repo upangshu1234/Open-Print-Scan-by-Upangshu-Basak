@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1c71d8"/>
+      <stop offset="100%" stop-color="#26a269"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <!-- Paper top -->
+  <rect x="36" y="22" width="56" height="28" rx="4" fill="#ffffff" opacity="0.95"/>
+  <rect x="44" y="30" width="28" height="4" rx="2" fill="#99c1f1"/>
+  <rect x="44" y="38" width="38" height="4" rx="2" fill="#deddda"/>
+  <!-- Printer/Scanner body -->
+  <rect x="22" y="44" width="84" height="42" rx="10" fill="#241f31"/>
+  <rect x="30" y="52" width="68" height="10" rx="5" fill="#3d3846"/>
+  <!-- Scan light bar -->
+  <rect x="30" y="66" width="68" height="4" rx="2" fill="#57e389"/>
+  <circle cx="92" cy="57" r="3" fill="#33d17a"/>
+  <!-- Paper output -->
+  <rect x="34" y="76" width="60" height="32" rx="4" fill="#ffffff"/>
+  <rect x="42" y="84" width="36" height="4" rx="2" fill="#3584e4"/>
+  <rect x="42" y="92" width="44" height="3" rx="1.5" fill="#c0bfbc"/>
+  <rect x="42" y="99" width="26" height="3" rx="1.5" fill="#c0bfbc"/>
+</svg>

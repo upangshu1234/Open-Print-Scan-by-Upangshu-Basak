@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# OpenPrintScan file-manager right-click script (Made by Upangshu Basak)
+IFS=$'\n'
+for f in $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS; do
+    if [ -f "$f" ]; then
+        openprintscan print "$f" >/dev/null 2>&1 &
+    fi
+done

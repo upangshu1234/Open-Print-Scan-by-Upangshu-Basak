@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openprintscan"
+version = "2.0.0"
+description = "Advanced open-source Linux print, scan, copy, OCR, and workflow suite — Made by Upangshu Basak."
+authors = [{ name = "Upangshu Basak" }]
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+openprintscan = "openprintscan.main:main"

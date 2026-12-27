@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OpenPrintScan
+GenericName=Print, Scan & OCR Suite
+Comment=Open-source Linux print, scan, copy, OCR, PDF tools, and workflows using CUPS, SANE, and Tesseract.
+Exec=openprintscan
+Icon=openprintscan
+Terminal=false
+Categories=Office;Scanning;Printing;GTK;Utility;
+Keywords=print;scan;copy;ocr;pdf;printer;scanner;sane;cups;brother;hp;epson;canon;
+StartupNotify=true
+StartupWMClass=io.github.openprintscan.OpenPrintScan
