@@ -1,6 +1,6 @@
 # Open Print Scan by Upangshu Basak
 
-An open-source printer, scanner, OCR, and PDF utility app for Linux, built because Linux users are still missing many of the everyday printing and scanning tools they need.
+An open-source printer, scanner, OCR, Wi-Fi, and PDF utility app for **Linux (`.deb`)** and **Windows (`.exe`)**, built because users deserve a clean, privacy-first, all-in-one printing and scanning suite.
 
 **Made by Upangshu Basak**
 
@@ -65,9 +65,10 @@ Real screenshots captured on Linux running **Open Print Scan**:
 
 ### Printer management
 
-- [x] Detect USB and network printers (CUPS + Avahi mDNS LAN discovery)
+- [x] Detect USB and Wi-Fi/LAN printers (CUPS + Avahi mDNS TXT parsing on Linux; Windows Spooler/IPP on Windows)
+- [x] One-click Wi-Fi printer setup (driverless IPP Everywhere, JetDirect/RAW 9100, LPD 515) and direct IP probing
 - [x] Setup Assistant for pairing your default printer and scanner with troubleshooting steps
-- [ ] Remove and rename printers inside the app (managed via System Settings / CUPS web UI at `http://localhost:631`)
+- [x] Remove printers inside the app (with confirmation dialog)
 - [x] Set a default machine (printer + scanner pair remembered across restarts)
 - [x] View printer status with status-matched indicator light (Ready / Printing / Error / Not configured)
 - [x] Live ink and toner supply bars for IPP/IPPS printers (`ipptool`)
@@ -96,6 +97,10 @@ Real screenshots captured on Linux running **Open Print Scan**:
 ### Scanning, OCR & Copy
 
 - [x] Multi-page scanning from flatbed or Automatic Document Feeder (ADF batch)
+- [x] Dynamic scanner capability probing (`scanimage --help`) — automatically maps standard modes/sources/DPIs to vendor-specific backend names (verified on **Brother DCP-T310 / `brscan4`** across `150`, `200`, `300`, `600`, and `1200` DPI)
+- [x] Honest webcam filtering (`v4l:` webcams on Linux and cameras on Windows are never mistaken for document scanners)
+- [x] Vendor driver diagnostics (detects installed Brother `brscan3`/`brscan4`/`brscan5` drivers and USB connection state)
+- [x] Direct-IP Wi-Fi scanner support (eSCL / AirScan / WIA)
 - [x] Quick profiles (`Document`, `Receipt`, `Photo`, `Book`)
 - [x] Page thumbnails with drag-to-reorder, Up/Down keyboard reorder, rotate, and delete
 - [x] Automatic white-border trimming, straightening (deskew), perspective correction, blank-page detection/skipping, and brightness/contrast/sharpen controls
@@ -113,17 +118,17 @@ Real screenshots captured on Linux running **Open Print Scan**:
 - [x] Visual Workflow Pipeline Builder (`Scan → Clean → OCR → Shrink PDF → Rename → Save / Email`)
 - [x] Watched folders daemon & UI toggle to auto-process new PDFs and images
 - [x] GNOME Files (Nautilus) right-click menu entry: `Print with OpenPrintScan`
-- [x] Full command-line interface (`devices`, `diagnostics`, `print`, `scan`, `pdf`, `watch`, `install-context-menu`)
+- [x] Full command-line interface (`devices`, `diagnostics`, `wifi`, `print`, `scan`, `pdf`, `watch`, `install-context-menu`)
 - [x] High-contrast light and dark themes, keyboard shortcuts, and screen-reader labels
 - [x] Privacy-safe one-click Diagnostic Report (strips personal paths and usernames)
 
 ## Platform support
 
-| Platform | Status |
-| --- | --- |
-| Linux (`.deb`) | ✅ Supported |
-| Windows (`.exe`) | 🚧 Planned |
-| macOS | 🚧 Planned |
+| Platform | Package | Status |
+| --- | --- | --- |
+| Linux | `.deb` ([`v2.1.0-linux`](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases/tag/v2.1.0-linux)) | ✅ Supported |
+| Windows (x64) | `.exe` & Setup Installer ([`v2.1.0-windows`](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases/tag/v2.1.0-windows)) | ✅ Supported |
+| macOS | — | 🚧 Planned |
 
 ## Requirements
 
@@ -136,23 +141,33 @@ Real screenshots captured on Linux running **Open Print Scan**:
 
 ## Installation
 
-### From a release package
+Releases are published separately for **Linux (`.deb`)** and **Windows (`.exe`)** on the [Releases page](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases).
 
-1. Open the [Releases page](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases).
-2. Download the latest `.deb` package (`openprintscan_2.0.0_all.deb`).
+### Linux (`.deb`)
+
+1. Open the latest Linux release: [`v2.1.0-linux`](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases/tag/v2.1.0-linux).
+2. Download `openprintscan_2.1.0_all.deb` (and optionally `SHA256SUMS-linux.txt`).
 3. Install it:
 
    ```bash
-   sudo apt install ./openprintscan_2.0.0_all.deb
+   sudo apt install ./openprintscan_2.1.0_all.deb
    ```
 
-4. Launch the app from your application menu as **OpenPrintScan**, or run:
+4. Launch **OpenPrintScan** from your app menu, or run:
 
    ```bash
    openprintscan
    ```
 
-### From source
+### Windows (`.exe`)
+
+1. Open the latest Windows release: [`v2.1.0-windows`](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases/tag/v2.1.0-windows).
+2. Download either:
+   - **`OpenPrintScan-2.1.0-Setup.exe`** (installer with Start Menu & optional desktop shortcut), or
+   - **`OpenPrintScan-2.1.0-win64.exe`** (portable single-file executable, no install required).
+3. If Windows SmartScreen shows *"Windows protected your PC"* (the open-source build is unsigned), click **More info → Run anyway** (you can verify checksums against `SHA256SUMS-windows.txt`).
+
+### From source (Linux)
 
 1. Clone the repository:
 
@@ -183,7 +198,7 @@ Real screenshots captured on Linux running **Open Print Scan**:
    ```bash
    python3 -m openprintscan.main
    # or
-   sudo apt install ./dist/openprintscan_2.0.0_all.deb
+   sudo apt install ./dist/openprintscan_2.1.0_all.deb
    ```
 
 ## Usage
@@ -204,6 +219,11 @@ openprintscan                                            # Launch GUI
 openprintscan --check-capabilities                       # Backend status as JSON
 openprintscan devices [--json]                           # List printers & scanners
 openprintscan diagnostics                                # Privacy-safe report
+openprintscan wifi status                                # Wi-Fi/LAN & Avahi status
+openprintscan wifi scan [--json]                         # Discover Wi-Fi printers/scanners
+openprintscan wifi probe 192.168.1.50 [--json]           # Check IPP/9100/eSCL/Brother ports
+openprintscan wifi add-printer Office ipp://192.168.1.50:631/ipp/print --default
+openprintscan wifi add-scanner Office http://192.168.1.50:80/eSCL --ip 192.168.1.50
 openprintscan print doc.pdf --booklet --watermark DRAFT  # Booklet + watermark
 openprintscan print photo.pdf --poster 2x2               # 2x2 tiled poster
 openprintscan scan --profile receipt -o out.pdf --ocr --pdfa
@@ -225,7 +245,7 @@ openprintscan install-context-menu [--remove]            # Nautilus right-click
    python3 -m openprintscan.main
    ```
 
-3. Run the automated test suite (22 tests):
+3. Run the automated test suite (32 tests):
 
    ```bash
    python3 -m unittest discover -s tests -v
@@ -240,13 +260,21 @@ openprintscan install-context-menu [--remove]            # Nautilus right-click
 ### Project structure
 
 ```text
-openprintscan/            # Application source code
+openprintscan/            # Cross-platform backends & Linux GTK 4 / libadwaita app
   __init__.py             # App name, version, author metadata
-  main.py                 # GUI & CLI entry point
-  backends/               # CUPS, SANE, Pillow, OCR, PDF, watcher, diagnostics
+  main.py                 # Linux GUI & CLI entry point
+  backends/               # CUPS, SANE, Wi-Fi/network, Pillow, OCR, PDF, watcher, diagnostics
   ui/app.py               # GTK 4 / libadwaita hub interface
-data/                     # Desktop entry, SVG icons, Nautilus script
-tests/                    # Automated unit & integration tests
+windows/                  # Windows x64 edition (CustomTkinter + Spooler/GDI + WIA)
+  app_win.py              # Windows desktop hub GUI
+  backends_win.py         # Windows printing, WIA scanning, Wi-Fi & diagnostics
+  launcher.py             # PyInstaller entry point
+  openprintscan.spec      # PyInstaller spec
+  installer.iss           # Inno Setup installer script
+  build_windows.bat       # Local Windows build script
+.github/workflows/        # Automated Linux (.deb) & Windows (.exe) release pipelines
+data/                     # Desktop entry, SVG & ICO icons, Nautilus script
+tests/                    # Automated unit & integration tests (Linux + Windows)
 build_deb.sh              # Reproducible .deb package builder
 pyproject.toml            # Python project metadata
 LICENSE                   # MIT License
@@ -262,17 +290,13 @@ LICENSE                   # MIT License
 
 ## Roadmap
 
-### Now: Linux
+### Now: Linux & Windows
 
-- [x] Release OpenPrintScan `1.0.0` through `2.0.0` as `.deb` packages
-- [ ] Test with more physical USB and network printer/scanner brands and Linux distributions
-- [ ] Publish more package formats (AppImage, Flatpak, `.rpm`)
-- [ ] Add in-app printer add/rename/remove management
-
-### Next: Windows
-
-- [ ] Support the Windows printing system
-- [ ] Release an `.exe` installer
+- [x] Release OpenPrintScan `1.0.0` through `2.1.0-linux` as `.deb` packages
+- [x] Release OpenPrintScan `2.1.0-windows` as portable `.exe` and Inno Setup installer
+- [x] Automated separate GitHub Actions release pipelines (`v*-linux` and `v*-windows`)
+- [ ] Test Windows `.exe` with more physical USB and Wi-Fi printers/scanners on Windows 10/11
+- [ ] Publish more Linux package formats (AppImage, Flatpak, `.rpm`)
 
 ### Next: macOS
 
