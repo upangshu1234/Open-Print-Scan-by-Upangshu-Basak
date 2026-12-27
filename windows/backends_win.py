@@ -19,8 +19,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from openprintscan import APP_NAME, APP_VERSION
+from openprintscan import APP_NAME
 from openprintscan.backends import imaging, network, ocr, pdf_tools, printers, settings
+from windows import WIN_APP_VERSION
 
 try:
     import win32api  # type: ignore[import-not-found]
@@ -89,6 +90,8 @@ def _run_ps(script: str, timeout: int = 30) -> subprocess.CompletedProcess[str]:
         cmd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         check=False,
         creationflags=CREATE_NO_WINDOW,
@@ -449,6 +452,46 @@ def list_scanners() -> list[WinScannerInfo]:
     return scanners
 
 
+def build_wia_scan_script(device_id: str, tmp_out: str, dpi: int = 300, mode: str = "Color", paper_size: str = "A4") -> str:
+    """Build PowerShell WIA scan script with SubType range clamping and format GUID fallback."""
+    # WIA Current Intent: 1 = Color, 2 = Grayscale, 4 = Text (B&W)
+    mode_low = (mode or "Color").lower()
+    intent = 1 if "color" in mode_low else (2 if "gray" in mode_low else 4)
+    paper_mm = {
+        "A4": (210.0, 297.0),
+        "A5": (148.0, 210.0),
+        "Letter": (215.9, 279.4),
+        "Legal": (215.9, 355.6),
+    }
+    w_mm, h_mm = paper_mm.get(paper_size, (210.0, 297.0))
+    # WIA PNG format GUID = {B96B3CAF-0728-11D3-9D7B-0000F81EF32E}
+    # Property IDs: 6146=Intent, 6147=XRes, 6148=YRes, 6151=XExtent, 6152=YExtent
+    return (
+        f"$ErrorActionPreference = 'Stop'; "
+        f"$dm = New-Object -ComObject WIA.DeviceManager; "
+        f"$target = $null; "
+        f"foreach ($i in $dm.DeviceInfos) {{ if ([string]$i.DeviceID -eq {ps_quote(device_id)}) {{ $target = $i; break }} }}; "
+        f"if (-not $target) {{ throw 'Scanner is disconnected or unavailable.' }}; "
+        f"$dev = $target.Connect(); "
+        f"$item = $dev.Items.Item(1); "
+        f"function SetPropClamped($obj, $id, $val) {{ "
+        f"  try {{ foreach ($p in $obj.Properties) {{ if ($p.PropertyID -eq $id) {{ "
+        f"    $v = [int]$val; "
+        f"    try {{ if ($p.SubType -eq 1) {{ $min = [int]$p.SubTypeMin; $max = [int]$p.SubTypeMax; if ($v -lt $min) {{ $v = $min }}; if ($v -gt $max) {{ $v = $max }} }} }} catch {{}}; "
+        f"    $p.Value = $v; break }} }} }} catch {{}} "
+        f"}}; "
+        f"$dpi = {int(dpi)}; "
+        f"SetPropClamped $item 6146 {intent}; "
+        f"SetPropClamped $item 6147 $dpi; "
+        f"SetPropClamped $item 6148 $dpi; "
+        f"SetPropClamped $item 6151 ([int]([math]::Round(({w_mm} / 25.4) * $dpi))); "
+        f"SetPropClamped $item 6152 ([int]([math]::Round(({h_mm} / 25.4) * $dpi))); "
+        f"try {{ $img = $item.Transfer('{{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}}') }} catch {{ $img = $item.Transfer() }}; "
+        f"if (Test-Path {ps_quote(tmp_out)}) {{ Remove-Item -Force {ps_quote(tmp_out)} }}; "
+        f"$img.SaveFile({ps_quote(tmp_out)});"
+    )
+
+
 def scan_page(
     device_id: str,
     output_png: str,
@@ -464,39 +507,8 @@ def scan_page(
     if device_id.lower().startswith(("escl:", "airscan:")):
         return False, "Direct eSCL scanning from Windows requires adding the scanner via Windows Settings → Printers & scanners (WSD/AirScan) so it appears as a WIA device."
 
-    # WIA Current Intent: 1 = Color, 2 = Grayscale, 4 = Text (B&W)
-    mode_low = (mode or "Color").lower()
-    intent = 1 if "color" in mode_low else (2 if "gray" in mode_low else 4)
-    paper_mm = {
-        "A4": (210.0, 297.0),
-        "A5": (148.0, 210.0),
-        "Letter": (215.9, 279.4),
-        "Legal": (215.9, 355.6),
-    }
-    w_mm, h_mm = paper_mm.get(paper_size, (210.0, 297.0))
-
-    # WIA PNG format GUID = {B96B3CAF-0728-11D3-9D7B-0000F81EF32E}
-    # Property IDs: 6146=Intent, 6147=XRes, 6148=YRes, 6151=XExtent, 6152=YExtent
     tmp_bmp = output_png + ".tmp.bmp"
-    script = (
-        f"$ErrorActionPreference = 'Stop'; "
-        f"$dm = New-Object -ComObject WIA.DeviceManager; "
-        f"$target = $null; "
-        f"foreach ($i in $dm.DeviceInfos) {{ if ([string]$i.DeviceID -eq {ps_quote(device_id)}) {{ $target = $i; break }} }}; "
-        f"if (-not $target) {{ throw 'Scanner is disconnected or unavailable.' }}; "
-        f"$dev = $target.Connect(); "
-        f"$item = $dev.Items.Item(1); "
-        f"function SetProp($obj, $id, $val) {{ try {{ foreach ($p in $obj.Properties) {{ if ($p.PropertyID -eq $id) {{ $p.Value = $val; break }} }} }} catch {{}} }}; "
-        f"$dpi = {int(dpi)}; "
-        f"SetProp $item 6146 {intent}; "
-        f"SetProp $item 6147 $dpi; "
-        f"SetProp $item 6148 $dpi; "
-        f"SetProp $item 6151 ([int]([math]::Round(({w_mm} / 25.4) * $dpi))); "
-        f"SetProp $item 6152 ([int]([math]::Round(({h_mm} / 25.4) * $dpi))); "
-        f"$img = $item.Transfer('{{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}}'); "
-        f"if (Test-Path {ps_quote(tmp_bmp)}) {{ Remove-Item -Force {ps_quote(tmp_bmp)} }}; "
-        f"$img.SaveFile({ps_quote(tmp_bmp)});"
-    )
+    script = build_wia_scan_script(device_id, tmp_bmp, dpi=dpi, mode=mode, paper_size=paper_size)
     res = _run_ps(script, timeout=180)
     if res.returncode != 0 or not os.path.isfile(tmp_bmp):
         return False, (res.stderr or res.stdout).strip() or "WIA scan failed. Check that the scanner is powered on and not busy."
@@ -576,7 +588,7 @@ def add_wifi_printer(name: str, uri: str, host_ip: str = "") -> tuple[bool, str]
 
 
 def find_tesseract_windows() -> Optional[str]:
-    found = shutil.which("tesseract")
+    found = ocr.find_tesseract()
     if found:
         return found
     for candidate in (
@@ -606,7 +618,7 @@ def build_diagnostic_report(
     real_s = [s for s in scanner_list if not s.is_virtual]
     cams = [s for s in scanner_list if s.is_virtual]
     lines = [
-        f"{APP_NAME} {APP_VERSION} (Windows) Diagnostic Report",
+        f"{APP_NAME} {WIN_APP_VERSION} (Windows) Diagnostic Report",
         f"OS: {platform.system()} {platform.release()} ({platform.machine()})",
         f"Python: {platform.python_version()}",
         f"Network: {wifi_connection_summary()}",

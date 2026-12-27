@@ -10,20 +10,50 @@ from pathlib import Path
 from typing import Optional
 
 
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def find_tesseract() -> Optional[str]:
+    """Locate Tesseract binary on PATH or standard Windows install locations."""
+    found = shutil.which("tesseract")
+    if found:
+        return found
+    if os.name == "nt":
+        for candidate in (
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+            r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        ):
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
+def _missing_tesseract_message() -> str:
+    if os.name == "nt":
+        return "Tesseract OCR is not installed. Install it to C:\\Program Files\\Tesseract-OCR\\tesseract.exe or add it to PATH."
+    return "Tesseract OCR is not installed. Run: sudo apt install tesseract-ocr tesseract-ocr-eng"
+
+
 def has_tesseract() -> bool:
-    return shutil.which("tesseract") is not None
+    return find_tesseract() is not None
 
 
 def list_languages() -> list[str]:
     if not has_tesseract():
         return []
+    exe = find_tesseract()
+    if not exe:
+        return []
     try:
         res = subprocess.run(
-            ["tesseract", "--list-langs"],
+            [exe, "--list-langs"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         langs = []
         for line in res.stdout.splitlines():
@@ -38,16 +68,22 @@ def list_languages() -> list[str]:
 def ocr_image_to_text(image_path: str, lang: str = "eng", timeout: int = 120) -> tuple[bool, str]:
     """Run Tesseract OCR on a single image and return extracted UTF-8 text."""
     if not has_tesseract():
-        return False, "Tesseract OCR is not installed. Run: sudo apt install tesseract-ocr tesseract-ocr-eng"
+        return False, _missing_tesseract_message()
+    exe = find_tesseract()
+    if not exe:
+        return False, _missing_tesseract_message()
     if not os.path.isfile(image_path):
         return False, f"Image not found: {image_path}"
     try:
         res = subprocess.run(
-            ["tesseract", image_path, "stdout", "-l", lang],
+            [exe, image_path, "stdout", "-l", lang],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         if res.returncode == 0:
             return True, res.stdout
@@ -64,7 +100,10 @@ def ocr_images_to_searchable_pdf(
 ) -> tuple[bool, str]:
     """Run Tesseract OCR across one or more images to generate a single searchable PDF."""
     if not has_tesseract():
-        return False, "Tesseract OCR is not installed. Run: sudo apt install tesseract-ocr tesseract-ocr-eng"
+        return False, _missing_tesseract_message()
+    exe = find_tesseract()
+    if not exe:
+        return False, _missing_tesseract_message()
     if not image_paths:
         return False, "No pages supplied for OCR."
 
@@ -76,11 +115,14 @@ def ocr_images_to_searchable_pdf(
                 fh.write(f"{p}\n")
         base_out = str(Path(out_pdf_path).with_suffix(""))
         res = subprocess.run(
-            ["tesseract", list_file, base_out, "-l", lang, "pdf"],
+            [exe, list_file, base_out, "-l", lang, "pdf"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         produced = f"{base_out}.pdf"
         if res.returncode == 0 and os.path.isfile(produced):
@@ -102,9 +144,12 @@ def ocr_pdf_to_searchable_pdf(
 ) -> tuple[bool, str]:
     """Convert a scanned/image PDF into a searchable PDF via Poppler + Tesseract."""
     if not has_tesseract():
-        return False, "Tesseract OCR is not installed. Run: sudo apt install tesseract-ocr"
-    if shutil.which("pdftoppm") is None:
-        return False, "Poppler (`pdftoppm`) is not installed. Run: sudo apt install poppler-utils"
+        return False, _missing_tesseract_message()
+    from openprintscan.backends import printers as _prn
+
+    pdftoppm = _prn.find_poppler()
+    if not pdftoppm:
+        return False, _prn._missing_poppler_message()
     if not os.path.isfile(input_pdf):
         return False, f"File not found: {input_pdf}"
 
@@ -112,11 +157,14 @@ def ocr_pdf_to_searchable_pdf(
     try:
         prefix = os.path.join(tmp_dir, "pg")
         res = subprocess.run(
-            ["pdftoppm", "-png", "-r", str(dpi), input_pdf, prefix],
+            [pdftoppm, "-png", "-r", str(dpi), input_pdf, prefix],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
             check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         if res.returncode != 0:
             return False, res.stderr.strip() or "Failed to render PDF pages for OCR."

@@ -55,6 +55,18 @@ def _a11y_label(widget: Gtk.Widget, label: str) -> None:
         pass
 
 
+def _icon_label_button(label: str, icon_name: str, tooltip: str = "") -> Gtk.Button:
+    btn = Gtk.Button()
+    btn.set_child(Adw.ButtonContent(label=label, icon_name=icon_name))
+    if tooltip:
+        btn.set_tooltip_text(tooltip)
+    return btn
+
+
+def _esc(text: object) -> str:
+    return GLib.markup_escape_text(str(text or ""))
+
+
 def _make_string_combo(title: str, items: list[str], subtitle: str = "") -> Adw.ComboRow:
     row = Adw.ComboRow(title=title)
     if subtitle:
@@ -593,7 +605,7 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
 
         sub = Gtk.Box(spacing=12)
         sub.add_css_class("ops-subbar")
-        back = Gtk.Button(label="Home", icon_name="go-previous-symbolic", tooltip_text="Back to Home (Ctrl+H)")
+        back = _icon_label_button("Home", "go-previous-symbolic", tooltip="Back to Home (Ctrl+H)")
         back.add_css_class("flat")
         back.connect("clicked", lambda *_: self._navigate("home"))
         icon = Gtk.Image.new_from_icon_name(icon_name)
@@ -847,8 +859,8 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             return
         for item in self.app_settings.recent_activity[:5]:
             row = Adw.ActionRow(
-                title=item.get("summary", "Job"),
-                subtitle=f"{item.get('kind', '').upper()} · {item.get('timestamp', '')}",
+                title=_esc(item.get("summary", "Job")),
+                subtitle=_esc(f"{item.get('kind', '').upper()} · {item.get('timestamp', '')}"),
             )
             path = item.get("path", "")
             if path and os.path.exists(path):
@@ -1473,7 +1485,7 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             ("Read Text (OCR)", "edit-find-symbolic", self._inspect_page_ocr),
             ("Clear", "edit-clear-symbolic", self._clear_scan_pages),
         ]:
-            b = Gtk.Button(label=label, icon_name=icon)
+            b = _icon_label_button(label, icon)
             b.add_css_class("flat")
             b.connect("clicked", cb)
             edit_bar.append(b)
@@ -2267,7 +2279,7 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
 
         status = Gtk.Label(label=f"{len(self.workflow_presets)} preset(s) configured", xalign=0)
         status.add_css_class("dim-label")
-        add_btn = Gtk.Button(label="New Workflow", icon_name="list-add-symbolic")
+        add_btn = _icon_label_button("New Workflow", "list-add-symbolic")
         add_btn.add_css_class("ops-primary-btn")
         add_btn.connect("clicked", self._show_add_workflow_dialog)
         return self._wrap_workspace("Workflows", "format-unordered-list-symbolic", scroll, status, [add_btn])
@@ -2333,7 +2345,7 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             sub = f"{wf.resolution} DPI · {wf.mode} · {wf.output_format}"
             if wf.description:
                 sub = f"{wf.description} ({sub})"
-            row = Adw.ActionRow(title=wf.name, subtitle=sub)
+            row = Adw.ActionRow(title=_esc(wf.name), subtitle=_esc(sub))
             run_btn = Gtk.Button(label="Run", valign=Gtk.Align.CENTER)
             run_btn.add_css_class("ops-primary-btn")
             run_btn.connect("clicked", lambda _b, w=wf: self._run_workflow(w))
@@ -2972,7 +2984,7 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
                 sub = f"{p.state.capitalize()} · {settings.connection_badge(p.uri)}"
                 if err_title:
                     sub += f" · {err_title}: {err_fix}"
-                row = Adw.ActionRow(title=p.name + tag, subtitle=sub)
+                row = Adw.ActionRow(title=_esc(p.name + tag), subtitle=_esc(sub))
                 btns = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
                 toggle_lbl = "Pause" if p.accepting else "Resume"
                 tog_btn = Gtk.Button(label=toggle_lbl)
@@ -2995,14 +3007,14 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             if not real_s:
                 if hints:
                     for h in hints:
-                        self._add_row(self.scanners_group, Adw.ActionRow(title=h.summary, subtitle=h.detail))
+                        self._add_row(self.scanners_group, Adw.ActionRow(title=_esc(h.summary), subtitle=_esc(h.detail)))
                 else:
                     self._add_row(
                         self.scanners_group,
                         Adw.ActionRow(title="No real scanners detected", subtitle=serr or "Connect a USB scanner or install sane-airscan."),
                     )
             for s in ss:
-                row = Adw.ActionRow(title=s.display_label(), subtitle=s.device)
+                row = Adw.ActionRow(title=_esc(s.display_label()), subtitle=_esc(s.device))
                 if s.description.endswith(" (Wi-Fi)"):
                     rm_s = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER)
                     rm_s.add_css_class("flat")
@@ -3027,7 +3039,7 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             self._add_row(self.jobs_group, Adw.ActionRow(title="Print queue is empty"))
             return
         for j in jobs:
-            row = Adw.ActionRow(title=f"{j.job_id} ({j.printer})", subtitle=f"Owner: {j.owner} · {j.submitted}")
+            row = Adw.ActionRow(title=_esc(f"{j.job_id} ({j.printer})"), subtitle=_esc(f"Owner: {j.owner} · {j.submitted}"))
             jbox = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
             for lbl, fn in [
                 ("Pause", lambda _b, jid=j.job_id: self.toast(printers.hold_job(jid)[1])),

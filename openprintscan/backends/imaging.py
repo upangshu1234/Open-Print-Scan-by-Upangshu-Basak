@@ -26,8 +26,43 @@ class ImageAdjustments:
     rotate_deg: int = 0      # 0, 90, 180, 270
 
 
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def find_ghostscript() -> str | None:
+    """Locate Ghostscript binary (`gs` on POSIX, `gswin64c`/`gswin32c` on Windows)."""
+    for name in ("gs", "gswin64c", "gswin32c"):
+        found = shutil.which(name)
+        if found:
+            return found
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA", "")
+        roots = [
+            r"C:\Program Files\gs",
+            r"C:\Program Files (x86)\gs",
+            os.path.join(local, "Programs", "gs") if local else "",
+        ]
+        for root in roots:
+            if root and os.path.isdir(root):
+                matches = sorted(Path(root).glob("gs*/bin/gswin64c.exe"), reverse=True)
+                if not matches:
+                    matches = sorted(Path(root).glob("gs*/bin/gswin32c.exe"), reverse=True)
+                if matches:
+                    return str(matches[0])
+        for choco_bin in (r"C:\ProgramData\chocolatey\bin\gswin64c.exe", r"C:\ProgramData\chocolatey\bin\gs.exe"):
+            if os.path.isfile(choco_bin):
+                return choco_bin
+    return None
+
+
+def missing_ghostscript_message() -> str:
+    if os.name == "nt":
+        return "Ghostscript (gswin64c.exe) is not installed. Run as Admin: choco install ghostscript -y  (or install from ghostscript.com)."
+    return "Ghostscript (`gs`) is not installed. Run: sudo apt install ghostscript"
+
+
 def has_ghostscript() -> bool:
-    return shutil.which("gs") is not None
+    return find_ghostscript() is not None
 
 
 def auto_trim_borders(img: Image.Image, fuzz: int = 18) -> Image.Image:
@@ -127,14 +162,32 @@ def process_image_file(src_path: str, dst_path: str, adj: ImageAdjustments) -> s
     return dst_path
 
 
-def add_watermark_to_image(img: Image.Image, text: str, opacity: int = 80) -> Image.Image:
+def add_watermark_to_image(
+    img: Image.Image,
+    text: str,
+    opacity: int = 80,
+    angle: float = 32.0,
+    color: tuple[int, int, int] = (192, 28, 40),
+    font_scale: float = 1.0,
+) -> Image.Image:
     """Stamp a diagonal translucent text watermark onto an image."""
     base = img.convert("RGBA")
     overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    font_size = max(32, min(base.width, base.height) // 9)
-    try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", font_size)
-    except OSError:
+    font_size = max(18, int((min(base.width, base.height) // 9) * max(0.3, min(2.5, font_scale))))
+    font = None
+    for fpath in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ):
+        if os.path.isfile(fpath):
+            try:
+                font = ImageFont.truetype(fpath, font_size)
+                break
+            except OSError:
+                continue
+    if font is None:
         font = ImageFont.load_default()
     txt_layer = Image.new("RGBA", (base.width * 2, base.height * 2), (0, 0, 0, 0))
     draw = ImageDraw.Draw(txt_layer)
@@ -142,8 +195,8 @@ def add_watermark_to_image(img: Image.Image, text: str, opacity: int = 80) -> Im
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
     tx = (txt_layer.width - tw) // 2
     ty = (txt_layer.height - th) // 2
-    draw.text((tx, ty), text, fill=(192, 28, 40, max(20, min(200, opacity))), font=font)
-    rotated = txt_layer.rotate(32, resample=Image.Resampling.BICUBIC)
+    draw.text((tx, ty), text, fill=(color[0], color[1], color[2], max(15, min(230, int(opacity)))), font=font)
+    rotated = txt_layer.rotate(angle, resample=Image.Resampling.BICUBIC)
     cx = (rotated.width - base.width) // 2
     cy = (rotated.height - base.height) // 2
     overlay.alpha_composite(rotated.crop((cx, cy, cx + base.width, cy + base.height)))
@@ -160,21 +213,37 @@ def watermark_image_to_pdf(image_path: str, out_pdf: str, text: str, dpi: int = 
         return False, str(exc)
 
 
-def watermark_pdf(input_pdf: str, out_pdf: str, text: str, dpi: int = 150) -> tuple[bool, str]:
+def watermark_pdf(
+    input_pdf: str,
+    out_pdf: str,
+    text: str,
+    dpi: int = 150,
+    opacity: int = 80,
+    angle: float = 32.0,
+    color: tuple[int, int, int] = (192, 28, 40),
+    font_scale: float = 1.0,
+    target_pages: set[int] | None = None,
+) -> tuple[bool, str]:
     """Rasterize pages via Poppler, stamp diagonal watermark, and save PDF."""
-    if shutil.which("pdftoppm") is None:
-        return False, "Poppler (`pdftoppm`) is not installed. Run: sudo apt install poppler-utils"
+    from openprintscan.backends import printers as _prn
+
+    pdftoppm = _prn.find_poppler()
+    if not pdftoppm:
+        return False, _prn._missing_poppler_message()
     if not os.path.isfile(input_pdf):
         return False, f"File not found: {input_pdf}"
     tmp_dir = tempfile.mkdtemp(prefix="ops_wm_")
     try:
         prefix = os.path.join(tmp_dir, "pg")
         res = subprocess.run(
-            ["pdftoppm", "-png", "-r", str(dpi), input_pdf, prefix],
+            [pdftoppm, "-png", "-r", str(dpi), input_pdf, prefix],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
             check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         if res.returncode != 0:
             return False, res.stderr.strip() or "Failed to render PDF for watermarking."
@@ -182,10 +251,13 @@ def watermark_pdf(input_pdf: str, out_pdf: str, text: str, dpi: int = 150) -> tu
         if not pages:
             return False, "No pages found in PDF."
         stamped_paths: list[str] = []
-        for idx, p in enumerate(pages):
+        for idx, p in enumerate(pages, start=1):
             sp = os.path.join(tmp_dir, f"wm_{idx:04d}.png")
             with Image.open(p) as im:
-                add_watermark_to_image(im, text).save(sp)
+                if target_pages is None or idx in target_pages:
+                    add_watermark_to_image(im, text, opacity=opacity, angle=angle, color=color, font_scale=font_scale).save(sp)
+                else:
+                    im.convert("RGB").save(sp)
             stamped_paths.append(sp)
         return images_to_pdf(stamped_paths, out_pdf, dpi=dpi)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -222,6 +294,134 @@ def compose_id_card_sheet(
         return True, out_pdf_path
     except OSError as exc:
         return False, str(exc)
+
+
+def compress_pdf_raster(
+    input_pdf: str,
+    output_pdf: str,
+    dpi: int = 150,
+    jpeg_quality: int = 72,
+    grayscale: bool = False,
+) -> tuple[bool, str]:
+    """Compress a PDF without Ghostscript using Poppler rasterization + Pillow JPEG re-encoding."""
+    from openprintscan.backends import printers as _prn
+
+    pdftoppm = _prn.find_poppler()
+    if not pdftoppm:
+        return False, _prn._missing_poppler_message()
+    if not os.path.isfile(input_pdf):
+        return False, f"File not found: {input_pdf}"
+    dpi = max(50, min(400, int(dpi)))
+    q = max(15, min(95, int(jpeg_quality)))
+    tmp_dir = tempfile.mkdtemp(prefix="ops_cmp_")
+    try:
+        prefix = os.path.join(tmp_dir, "pg")
+        res = subprocess.run(
+            [pdftoppm, "-jpeg", "-jpegopt", f"quality={q}", "-r", str(dpi), input_pdf, prefix],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=240,
+            check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        if res.returncode != 0:
+            return False, (res.stderr or res.stdout).strip() or "Failed to render PDF for compression."
+        pages = sorted(str(p) for p in Path(tmp_dir).glob("pg-*.jpg"))
+        if not pages:
+            return False, "No pages found in PDF."
+        imgs: list[Image.Image] = []
+        try:
+            for p in pages:
+                with Image.open(p) as raw:
+                    im = raw.convert("L") if grayscale else raw.convert("RGB")
+                    imgs.append(im.copy())
+            imgs[0].save(
+                output_pdf,
+                "PDF",
+                resolution=float(dpi),
+                quality=q,
+                save_all=True,
+                append_images=imgs[1:],
+            )
+        finally:
+            for im in imgs:
+                im.close()
+        src_sz = os.path.getsize(input_pdf)
+        dst_sz = os.path.getsize(output_pdf)
+        ratio = (1.0 - dst_sz / src_sz) * 100.0 if src_sz > 0 else 0.0
+        return True, f"Saved {os.path.basename(output_pdf)}: {src_sz / 1024:.0f} KB → {dst_sz / 1024:.0f} KB ({ratio:+.1f}% saved)."
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def merge_pdfs_raster(input_pdfs: list[str], output_pdf: str, dpi: int = 150) -> tuple[bool, str]:
+    """Merge PDFs without Ghostscript using Poppler + Pillow."""
+    from openprintscan.backends import printers as _prn
+
+    pdftoppm = _prn.find_poppler()
+    if not pdftoppm:
+        return False, _prn._missing_poppler_message()
+    valid = [p for p in input_pdfs if os.path.isfile(p)]
+    if len(valid) < 2:
+        return False, "Select at least two PDF files to merge."
+    tmp_dir = tempfile.mkdtemp(prefix="ops_mrg_")
+    try:
+        all_pages: list[str] = []
+        for idx, pdf in enumerate(valid):
+            sub_dir = os.path.join(tmp_dir, f"src_{idx:03d}")
+            pages, err = _prn.pdf_to_png_pages(pdf, sub_dir, dpi=dpi)
+            if err:
+                return False, f"Failed on {os.path.basename(pdf)}: {err}"
+            all_pages.extend(pages)
+        ok, msg = images_to_pdf(all_pages, output_pdf, dpi=dpi)
+        if ok:
+            return True, f"Merged {len(valid)} PDFs ({len(all_pages)} pages) → {os.path.basename(output_pdf)}"
+        return False, msg
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def split_pdf_raster(input_pdf: str, output_pdf: str, first_page: int, last_page: int, dpi: int = 150) -> tuple[bool, str]:
+    """Extract a page range [first_page, last_page] without Ghostscript using Poppler + Pillow."""
+    from openprintscan.backends import printers as _prn
+
+    pdftoppm = _prn.find_poppler()
+    if not pdftoppm:
+        return False, _prn._missing_poppler_message()
+    if not os.path.isfile(input_pdf):
+        return False, f"File not found: {input_pdf}"
+    fp = max(1, int(first_page))
+    lp = max(fp, int(last_page))
+    tmp_dir = tempfile.mkdtemp(prefix="ops_spl_")
+    try:
+        prefix = os.path.join(tmp_dir, "pg")
+        res = subprocess.run(
+            [pdftoppm, "-png", "-r", str(dpi), "-f", str(fp), "-l", str(lp), input_pdf, prefix],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+            check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        if res.returncode != 0:
+            return False, (res.stderr or res.stdout).strip() or "Failed to render PDF pages."
+        pages = sorted(str(p) for p in Path(tmp_dir).glob("pg-*.png"))
+        if not pages:
+            return False, "No pages found in the specified range."
+        ok, msg = images_to_pdf(pages, output_pdf, dpi=dpi)
+        if ok:
+            return True, f"Extracted {len(pages)} page(s) ({fp}-{lp}) → {os.path.basename(output_pdf)}"
+        return False, msg
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def images_to_pdf(image_paths: list[str], out_pdf_path: str, dpi: int = 300) -> tuple[bool, str]:
@@ -283,14 +483,15 @@ def compress_pdf(
     timeout: int = 120,
 ) -> tuple[bool, str]:
     """Compress/optimize a PDF using Ghostscript."""
-    if not has_ghostscript():
-        return False, "Ghostscript (`gs`) is not installed. Install `ghostscript`."
+    gs_exe = find_ghostscript()
+    if not gs_exe:
+        return False, missing_ghostscript_message()
     if not os.path.isfile(input_pdf):
         return False, f"File not found: {input_pdf}"
     if preset not in ("screen", "ebook", "printer", "prepress"):
         preset = "ebook"
     cmd = [
-        "gs",
+        gs_exe,
         "-sDEVICE=pdfwrite",
         "-dCompatibilityLevel=1.5",
         f"-dPDFSETTINGS=/{preset}",
@@ -301,7 +502,16 @@ def compress_pdf(
         input_pdf,
     ]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
         if res.returncode == 0 and os.path.isfile(output_pdf):
             src_sz = os.path.getsize(input_pdf)
             dst_sz = os.path.getsize(output_pdf)
@@ -314,13 +524,14 @@ def compress_pdf(
 
 def merge_pdfs(input_pdfs: list[str], output_pdf: str, timeout: int = 180) -> tuple[bool, str]:
     """Merge multiple PDF files into one using Ghostscript."""
-    if not has_ghostscript():
-        return False, "Ghostscript (`gs`) is not installed. Install `ghostscript`."
+    gs_exe = find_ghostscript()
+    if not gs_exe:
+        return False, missing_ghostscript_message()
     valid = [p for p in input_pdfs if os.path.isfile(p)]
     if len(valid) < 2:
         return False, "Select at least two PDF files to merge."
     cmd = [
-        "gs",
+        gs_exe,
         "-dBATCH",
         "-dNOPAUSE",
         "-dQUIET",
@@ -329,7 +540,16 @@ def merge_pdfs(input_pdfs: list[str], output_pdf: str, timeout: int = 180) -> tu
         *valid,
     ]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
         if res.returncode == 0 and os.path.isfile(output_pdf):
             return True, f"Merged {len(valid)} PDFs into {output_pdf}"
         return False, (res.stderr or res.stdout).strip() or "Ghostscript merge failed."
@@ -339,14 +559,15 @@ def merge_pdfs(input_pdfs: list[str], output_pdf: str, timeout: int = 180) -> tu
 
 def split_pdf(input_pdf: str, output_pdf: str, first_page: int, last_page: int, timeout: int = 120) -> tuple[bool, str]:
     """Extract a page range [first_page, last_page] from a PDF using Ghostscript."""
-    if not has_ghostscript():
-        return False, "Ghostscript (`gs`) is not installed. Install `ghostscript`."
+    gs_exe = find_ghostscript()
+    if not gs_exe:
+        return False, missing_ghostscript_message()
     if not os.path.isfile(input_pdf):
         return False, f"File not found: {input_pdf}"
     fp = max(1, int(first_page))
     lp = max(fp, int(last_page))
     cmd = [
-        "gs",
+        gs_exe,
         "-sDEVICE=pdfwrite",
         "-dNOPAUSE",
         "-dBATCH",
@@ -357,7 +578,16 @@ def split_pdf(input_pdf: str, output_pdf: str, first_page: int, last_page: int, 
         input_pdf,
     ]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
         if res.returncode == 0 and os.path.isfile(output_pdf):
             return True, f"Extracted pages {fp}-{lp} to {output_pdf}"
         return False, (res.stderr or res.stdout).strip() or "Ghostscript split failed."

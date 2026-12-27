@@ -16,22 +16,29 @@ from PIL import Image, ImageChops, ImageDraw, ImageOps
 from openprintscan.backends import imaging, printers
 
 
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def has_zbar() -> bool:
     return shutil.which("zbarimg") is not None
 
 
 def _render_all_pages(pdf_path: str, out_dir: str, dpi: int = 150) -> tuple[list[str], str]:
-    if not printers.has_poppler():
-        return [], "Poppler (`pdftoppm`) is not installed. Run: sudo apt install poppler-utils"
+    pdftoppm = printers.find_poppler()
+    if not pdftoppm:
+        return [], printers._missing_poppler_message()
     if not os.path.isfile(pdf_path):
         return [], f"File not found: {pdf_path}"
     prefix = os.path.join(out_dir, "pg")
     res = subprocess.run(
-        ["pdftoppm", "-png", "-r", str(dpi), pdf_path, prefix],
+        [pdftoppm, "-png", "-r", str(dpi), pdf_path, prefix],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=180,
         check=False,
+        creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     if res.returncode != 0:
         return [], (res.stderr or res.stdout).strip() or "Failed to render PDF pages."
@@ -120,12 +127,13 @@ def make_poster_pdf(input_pdf: str, output_pdf: str, grid: str = "2x2", page: in
 
 def convert_to_pdfa(input_pdf: str, output_pdf: str, timeout: int = 180) -> tuple[bool, str]:
     """Convert a PDF to archival PDF/A-2b format using Ghostscript."""
-    if not imaging.has_ghostscript():
-        return False, "Ghostscript (`gs`) is not installed. Run: sudo apt install ghostscript"
+    gs_exe = imaging.find_ghostscript()
+    if not gs_exe:
+        return False, imaging.missing_ghostscript_message()
     if not os.path.isfile(input_pdf):
         return False, f"File not found: {input_pdf}"
     cmd = [
-        "gs",
+        gs_exe,
         "-dPDFA=2",
         "-dBATCH",
         "-dNOPAUSE",
@@ -137,7 +145,16 @@ def convert_to_pdfa(input_pdf: str, output_pdf: str, timeout: int = 180) -> tupl
         input_pdf,
     ]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
         if res.returncode == 0 and os.path.isfile(output_pdf):
             return True, f"Exported archival PDF/A-2b: {output_pdf}"
         return False, (res.stderr or res.stdout).strip() or "PDF/A conversion failed."
@@ -154,8 +171,9 @@ def encrypt_pdf(
     timeout: int = 120,
 ) -> tuple[bool, str]:
     """Password-protect a PDF using Ghostscript 128-bit RC4 encryption."""
-    if not imaging.has_ghostscript():
-        return False, "Ghostscript (`gs`) is not installed. Run: sudo apt install ghostscript"
+    gs_exe = imaging.find_ghostscript()
+    if not gs_exe:
+        return False, imaging.missing_ghostscript_message()
     if not os.path.isfile(input_pdf):
         return False, f"File not found: {input_pdf}"
     if not user_password:
@@ -164,7 +182,7 @@ def encrypt_pdf(
     # Ghostscript Permissions bitmask (-dPermissions=-4 allows print+copy, -3904 restricts)
     perms = "-4" if allow_print else "-3904"
     cmd = [
-        "gs",
+        gs_exe,
         "-q",
         "-dNOPAUSE",
         "-dBATCH",
@@ -179,7 +197,16 @@ def encrypt_pdf(
         input_pdf,
     ]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
         if res.returncode == 0 and os.path.isfile(output_pdf):
             return True, f"Encrypted PDF saved to {output_pdf}"
         return False, (res.stderr or res.stdout).strip() or "PDF encryption failed."
@@ -272,7 +299,16 @@ def detect_barcode_separator(image_path: str) -> str:
     if not has_zbar() or not os.path.isfile(image_path):
         return ""
     try:
-        res = subprocess.run(["zbarimg", "--quiet", "--raw", image_path], capture_output=True, text=True, timeout=15, check=False)
+        res = subprocess.run(
+            ["zbarimg", "--quiet", "--raw", image_path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
         return res.stdout.strip().splitlines()[0] if res.returncode == 0 and res.stdout.strip() else ""
     except (OSError, subprocess.SubprocessError):
         return ""

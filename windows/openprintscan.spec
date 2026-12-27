@@ -43,7 +43,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="OpenPrintScan-2.1.0-win64",
+    name="OpenPrintScan-2.2.0-win64",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

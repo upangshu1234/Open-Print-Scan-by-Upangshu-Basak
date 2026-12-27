@@ -73,15 +73,82 @@ class NetworkDevice:
     details: dict[str, str] = field(default_factory=dict)
 
 
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def _run(cmd: list[str], timeout: int = 20) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         cmd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         check=False,
         env={**os.environ, "LC_ALL": "C"},
+        creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
+
+
+def _find_poppler_tool(tool_name: str) -> Optional[str]:
+    """Locate a Poppler binary (`pdftoppm` / `pdfinfo`), preferring real Poppler over MiKTeX shims."""
+    if os.name == "nt":
+        exe = f"{tool_name}.exe"
+        local = os.environ.get("LOCALAPPDATA", "")
+        roots = [
+            Path(local) / "Microsoft" / "WinGet" / "Packages" if local else None,
+            Path(r"C:\Program Files"),
+            Path(r"C:\Program Files (x86)"),
+            Path(r"C:\poppler"),
+            Path(r"C:\ProgramData\chocolatey\bin"),
+        ]
+        for root in roots:
+            if not root or not root.is_dir():
+                continue
+            direct = root / exe
+            if direct.is_file():
+                return str(direct)
+            pattern = "*Poppler*/**/bin/" + exe if "WinGet" in str(root) else "poppler*/**/bin/" + exe
+            matches = sorted(root.glob(pattern), reverse=True)
+            if matches:
+                return str(matches[0])
+    found = shutil.which(tool_name)
+    if found and os.name == "nt" and "miktex" in found.lower():
+        # MiKTeX wraps pdftoppm/pdfinfo with a database shim that can fail with permission errors.
+        return found
+    return found
+
+
+def find_poppler() -> Optional[str]:
+    return _find_poppler_tool("pdftoppm")
+
+
+def find_pdfinfo() -> Optional[str]:
+    return _find_poppler_tool("pdfinfo")
+
+
+def get_pdf_page_count(pdf_path: str) -> Optional[int]:
+    """Return page count using Poppler `pdfinfo`, or None if unavailable."""
+    exe = find_pdfinfo()
+    if not exe or not os.path.isfile(pdf_path):
+        return None
+    try:
+        res = _run([exe, pdf_path], timeout=15)
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                if line.lower().startswith("pages:"):
+                    val = line.split(":", 1)[1].strip()
+                    if val.isdigit():
+                        return int(val)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+def _missing_poppler_message() -> str:
+    if os.name == "nt":
+        return "Poppler (pdftoppm.exe) is not installed. Run: winget install oschwartz10612.Poppler"
+    return "Poppler (`pdftoppm`) is not installed. Run: sudo apt install poppler-utils"
 
 
 def has_cups() -> bool:
@@ -89,7 +156,7 @@ def has_cups() -> bool:
 
 
 def has_poppler() -> bool:
-    return shutil.which("pdftoppm") is not None
+    return find_poppler() is not None
 
 
 def has_libreoffice() -> bool:
@@ -292,7 +359,7 @@ def has_ipptool() -> bool:
 
 
 def has_pdfinfo() -> bool:
-    return shutil.which("pdfinfo") is not None
+    return find_pdfinfo() is not None
 
 
 def build_lp_command(file_path: str, opts: PrintOptions) -> list[str]:
@@ -336,18 +403,6 @@ def build_lp_command(file_path: str, opts: PrintOptions) -> list[str]:
     cmd.append("--")
     cmd.append(file_path)
     return cmd
-
-
-def get_pdf_page_count(pdf_path: str) -> int:
-    """Return page count of a PDF using `pdfinfo`, or 0 if unavailable."""
-    if not has_pdfinfo() or not os.path.isfile(pdf_path):
-        return 0
-    try:
-        res = _run(["pdfinfo", pdf_path], timeout=10)
-        m = re.search(r"^Pages:\s*(\d+)", res.stdout, re.MULTILINE)
-        return int(m.group(1)) if m else 0
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return 0
 
 
 def parse_ipp_supplies(text: str) -> list[SupplyLevel]:
@@ -587,13 +642,14 @@ def print_file(file_path: str, opts: PrintOptions) -> tuple[bool, str]:
 
 def render_pdf_page_preview(pdf_path: str, page: int = 1, dpi: int = 120) -> Optional[str]:
     """Render a single PDF page to a temporary PNG using Poppler `pdftoppm`."""
-    if not has_poppler() or not os.path.isfile(pdf_path):
+    exe = find_poppler()
+    if not exe or not os.path.isfile(pdf_path):
         return None
     tmp_dir = tempfile.mkdtemp(prefix="ops_preview_")
     prefix = os.path.join(tmp_dir, "page")
     try:
         res = _run(
-            ["pdftoppm", "-png", "-r", str(dpi), "-f", str(page), "-l", str(page), "-singlefile", pdf_path, prefix],
+            [exe, "-png", "-r", str(dpi), "-f", str(page), "-l", str(page), "-singlefile", pdf_path, prefix],
             timeout=30,
         )
         out_png = f"{prefix}.png"
@@ -608,14 +664,15 @@ def render_pdf_page_preview(pdf_path: str, page: int = 1, dpi: int = 120) -> Opt
 
 def pdf_to_png_pages(pdf_path: str, out_dir: str, dpi: int = 150) -> tuple[list[str], str]:
     """Render all PDF pages to PNG files in out_dir via `pdftoppm`."""
-    if not has_poppler():
-        return [], "Poppler (`pdftoppm`) is not installed. Install `poppler-utils`."
+    exe = find_poppler()
+    if not exe:
+        return [], _missing_poppler_message()
     if not os.path.isfile(pdf_path):
         return [], f"File not found: {pdf_path}"
     os.makedirs(out_dir, exist_ok=True)
     prefix = os.path.join(out_dir, Path(pdf_path).stem)
     try:
-        res = _run(["pdftoppm", "-png", "-r", str(dpi), pdf_path, prefix], timeout=120)
+        res = _run([exe, "-png", "-r", str(dpi), pdf_path, prefix], timeout=120)
         if res.returncode != 0:
             return [], (res.stderr or res.stdout).strip() or "Failed to render PDF pages."
         pages = sorted(
