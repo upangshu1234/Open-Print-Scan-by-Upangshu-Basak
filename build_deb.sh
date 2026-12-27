@@ -62,7 +62,7 @@ Maintainer: Upangshu Basak <noreply@example.org>
 Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, python3-pil, cups-client, sane-utils
 Recommends: tesseract-ocr, tesseract-ocr-eng, sane-airscan, poppler-utils, ghostscript, avahi-utils, libnotify-bin, xdg-utils, cups-ipp-utils
 Suggests: libreoffice-core-nogui | libreoffice, zbar-tools
-Homepage: https://github.com/openprintscan/openprintscan
+Homepage: https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak
 Description: Advanced open-source print, scan, copy, OCR, and workflow suite
  OpenPrintScan provides a modern GTK4/libadwaita hub interface for printing
  (CUPS with N-up, duplex, watermarks, test page, ink/toner monitoring),

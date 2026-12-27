@@ -1,4 +1,4 @@
-# Open Printer by Upangshu Basak (OpenPrintScan)
+# Open Print Scan by Upangshu Basak
 
 An open-source printer, scanner, OCR, and PDF utility app for Linux, built because Linux users are still missing many of the everyday printing and scanning tools they need.
 
@@ -111,7 +111,7 @@ We want it to be open source, so anyone can inspect, improve, and adapt it.
 
 ### From a release package
 
-1. Open the [Releases page](https://github.com/upangshu1234/Open-Printer-by-Upangshu-Basak/releases).
+1. Open the [Releases page](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases).
 2. Download the latest `.deb` package (`openprintscan_2.0.0_all.deb`).
 3. Install it:
 
@@ -130,13 +130,13 @@ We want it to be open source, so anyone can inspect, improve, and adapt it.
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/upangshu1234/Open-Printer-by-Upangshu-Basak.git
+   git clone https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak.git
    ```
 
 2. Enter the folder:
 
    ```bash
-   cd Open-Printer-by-Upangshu-Basak
+   cd Open-Print-Scan-by-Upangshu-Basak
    ```
 
 3. Install dependencies (Debian/Ubuntu):
@@ -275,7 +275,7 @@ LICENSE                   # MIT License
 
 ### Still not working?
 
-[Open an issue](https://github.com/upangshu1234/Open-Printer-by-Upangshu-Basak/issues) with your distribution, app version, printer model, error message, and output of `openprintscan diagnostics` (personal paths are stripped automatically).
+[Open an issue](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/issues) with your distribution, app version, printer model, error message, and output of `openprintscan diagnostics` (personal paths are stripped automatically).
 
 ## Contributing
 
@@ -292,5 +292,5 @@ Released under the **MIT License**. Copyright © 2026 Upangshu Basak. See the [L
 ## Contact
 
 - **Creator & Maintainer:** Upangshu Basak
-- **Project page:** https://github.com/upangshu1234/Open-Printer-by-Upangshu-Basak
+- **Project page:** https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak
 - **GitHub profile:** https://github.com/upangshu1234

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "openprintscan"
 version = "2.0.0"
-description = "Advanced open-source Linux print, scan, copy, OCR, and workflow suite — Made by Upangshu Basak."
+description = "Open Print Scan by Upangshu Basak — open-source Linux print, scan, copy, OCR, and workflow suite."
 authors = [{ name = "Upangshu Basak" }]
 readme = "README.md"
 license = { text = "MIT" }

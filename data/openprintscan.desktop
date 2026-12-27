@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=OpenPrintScan
-GenericName=Print, Scan & OCR Suite
+Name=Open Print Scan
+GenericName=Open Print Scan by Upangshu Basak
 Comment=Open-source Linux print, scan, copy, OCR, PDF tools, and workflows using CUPS, SANE, and Tesseract.
 Exec=openprintscan
 Icon=openprintscan
