@@ -7,6 +7,7 @@ An open-source printer, scanner, OCR, and PDF utility app for Linux, built becau
 ## Contents
 
 - [Why we built this](#why-we-built-this)
+- [Screenshots](#screenshots)
 - [What makes it different](#what-makes-it-different)
 - [Features](#features)
 - [Platform support](#platform-support)
@@ -26,6 +27,32 @@ Many printer apps and vendor tools are not available on Linux.
 Linux users often have to combine several tools or use the command line for everyday printing, scanning, OCR, and PDF tasks.
 We want one app that brings these features together.
 We want it to be open source, so anyone can inspect, improve, and adapt it.
+
+## Screenshots
+
+Real screenshots captured on Linux running **Open Print Scan**:
+
+### Home Hub (`v2.0.0`)
+![Open Print Scan v2.0.0 Home Hub](docs/screenshots/01-home-v2.0.png)
+
+### Printer & Scanner Setup Assistant
+![Printer and Scanner Setup Assistant](docs/screenshots/02-setup-assistant.png)
+
+### Scan Studio
+![Scan Studio workspace](docs/screenshots/03-scan-studio.png)
+
+### Workflows, Visual Pipeline Builder & Watched Folders
+![Workflows, Visual Pipeline Builder, and Watched Folder Automation](docs/screenshots/04-workflows-automation.png)
+
+### PDF & OCR Tools
+![PDF and OCR Tool Options](docs/screenshots/05-pdf-ocr-options.png)
+![PDF and OCR Tools Grid](docs/screenshots/06-pdf-ocr-tools.png)
+
+### Status, Queue & System Diagnostics
+![Status, Queue, and Diagnostics page](docs/screenshots/07-status-queue-diagnostics.png)
+
+### Earlier `v1.2.0` Home (Before `v1.3` / `v2.0` Contrast & UX Redesign)
+![Earlier v1.2.0 Home screen](docs/screenshots/08-home-v1.2-comparison.png)
 
 ## What makes it different
 
