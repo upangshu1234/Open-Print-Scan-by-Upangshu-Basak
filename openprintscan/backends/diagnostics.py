@@ -162,6 +162,8 @@ def build_diagnostic_report(
         lines.append(f"  - {info.label}: {state}")
 
     real_s, virt_s = scanners.split_real_and_virtual_scanners(scanner_list)
+    test_s = [s for s in virt_s if s.virtual_kind != "webcam"]
+    cam_s = [s for s in virt_s if s.virtual_kind == "webcam"]
     lines.extend([
         "",
         f"Printers (CUPS): {len(printer_list)}",
@@ -169,9 +171,16 @@ def build_diagnostic_report(
     for p in printer_list:
         default_tag = " [default]" if p.is_default else ""
         lines.append(f"  - {p.name}{default_tag}: state={p.state}, accepting={p.accepting}")
-    lines.append(f"Scanners (real): {len(real_s)} (virtual test devices: {len(virt_s)})")
+    lines.append(
+        f"Scanners (real): {len(real_s)} (virtual test devices: {len(test_s)}, webcams ignored: {len(cam_s)})"
+    )
     for s in real_s:
-        lines.append(f"  - {s.description}")
+        lines.append(f"  - {s.description} ({s.device})")
+    hints = scanners.detect_installed_scanner_hints([p.name for p in printer_list], scanner_list)
+    if hints:
+        lines.append("Scanner driver notes:")
+        for h in hints:
+            lines.append(f"  - {h.driver}: {h.summary}")
     lines.append(f"Active print jobs: {job_count}")
     return redact_paths("\n".join(lines))
 

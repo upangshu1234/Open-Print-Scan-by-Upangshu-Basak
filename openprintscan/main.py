@@ -12,6 +12,7 @@ from openprintscan import APP_CREDIT, APP_DESCRIPTION, APP_NAME, APP_VERSION
 from openprintscan.backends import (
     diagnostics,
     imaging,
+    network,
     ocr,
     pdf_tools,
     printers,
@@ -115,6 +116,24 @@ def main(argv: list[str] | None = None) -> int:
     p_ctx = sub.add_parser("install-context-menu", help="Install Nautilus right-click 'Print with OpenPrintScan'.")
     p_ctx.add_argument("--remove", action="store_true")
 
+    # wifi
+    p_wf = sub.add_parser("wifi", help="Discover, probe, and add Wi-Fi / LAN printers and scanners.")
+    wf_sub = p_wf.add_subparsers(dest="wifi_cmd", required=True)
+    wf_sub.add_parser("status", help="Show current Wi-Fi/LAN status and saved Wi-Fi scanners.")
+    wf_scan = wf_sub.add_parser("scan", help="Discover Wi-Fi/LAN printers and AirScan scanners via Avahi.")
+    wf_scan.add_argument("--json", action="store_true", dest="as_json")
+    wf_probe = wf_sub.add_parser("probe", help="Check an IP/hostname for IPP, JetDirect, LPD, eSCL, or Brother scanner ports.")
+    wf_probe.add_argument("host")
+    wf_probe.add_argument("--json", action="store_true", dest="as_json")
+    wf_ap = wf_sub.add_parser("add-printer", help="Add a Wi-Fi printer (driverless IPP Everywhere when IPP/IPPS).")
+    wf_ap.add_argument("name")
+    wf_ap.add_argument("uri")
+    wf_ap.add_argument("--default", action="store_true", dest="set_default")
+    wf_as = wf_sub.add_parser("add-scanner", help="Save a direct-IP Wi-Fi (eSCL/AirScan) scanner.")
+    wf_as.add_argument("name")
+    wf_as.add_argument("uri")
+    wf_as.add_argument("--ip", default="")
+
     args = parser.parse_args(argv)
 
     if args.check_capabilities:
@@ -137,12 +156,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "devices":
         ps_list = printers.list_printers()
-        ss_list, _ = scanners.list_scanners()
+        ss_list, err = scanners.list_scanners()
+        hints = scanners.detect_installed_scanner_hints([p.name for p in ps_list], ss_list)
         if args.as_json:
             print(json.dumps({
                 "printers": [p.__dict__ for p in ps_list],
                 "scanners": [s.__dict__ for s in ss_list],
                 "scanner_summary": scanners.format_scanner_count(ss_list),
+                "scanner_hints": [h.__dict__ for h in hints],
+                "scanner_error": err,
             }, indent=2))
         else:
             print(f"Printers ({len(ps_list)}):")
@@ -150,8 +172,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  - {p.name} ({p.state}){' [default]' if p.is_default else ''} {p.uri}")
             print(f"Scanners: {scanners.format_scanner_count(ss_list)}")
             for s in ss_list:
-                tag = " [virtual test device]" if s.is_virtual else ""
-                print(f"  - {s.description}{tag} ({s.device})")
+                print(f"  - {s.display_label()} ({s.device})")
+            if err:
+                print(f"  ! {err}")
+            for h in hints:
+                print(f"  * {h.summary}: {h.detail}")
         return 0
 
     if args.command == "diagnostics":
@@ -273,6 +298,46 @@ def main(argv: list[str] | None = None) -> int:
         ok, msg = watcher.remove_nautilus_script() if args.remove else watcher.install_nautilus_script()
         print(msg)
         return 0 if ok else 1
+
+    if args.command == "wifi":
+        wc = args.wifi_cmd
+        if wc == "status":
+            saved = network.load_saved_wifi_scanners()
+            print(network.wifi_connection_summary())
+            print(f"Avahi discovery: {'available' if printers.has_avahi() else 'missing (sudo apt install avahi-utils)'}")
+            print(f"Saved Wi-Fi scanners ({len(saved)}):")
+            for s in saved:
+                print(f"  - {s.name}: {s.device_uri}")
+            return 0
+        if wc == "scan":
+            devs = network.discover_wifi_devices()
+            if args.as_json:
+                print(json.dumps([d.__dict__ for d in devs], indent=2))
+            elif not devs:
+                print("No Wi-Fi/LAN printers or scanners discovered.")
+            else:
+                for d in devs:
+                    print(f"[{d.kind}] {d.name} — {d.service_type} ({d.uri})")
+            return 0
+        if wc == "probe":
+            devs = network.probe_ip_device(args.host)
+            if args.as_json:
+                print(json.dumps([d.__dict__ for d in devs], indent=2))
+            elif not devs:
+                print(f"No printer or scanner services detected on {args.host}.")
+                return 1
+            else:
+                for d in devs:
+                    print(f"[{d.kind}] {d.service_type} -> {d.uri}")
+            return 0
+        if wc == "add-printer":
+            ok, msg = network.add_wifi_printer(args.name, args.uri, set_default=args.set_default)
+            print(msg)
+            return 0 if ok else 1
+        if wc == "add-scanner":
+            ok, msg = network.add_saved_wifi_scanner(args.name, args.uri, address=args.ip)
+            print(msg)
+            return 0 if ok else 1
 
     from openprintscan.ui.app import run
 

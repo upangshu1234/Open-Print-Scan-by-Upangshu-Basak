@@ -29,6 +29,7 @@ from openprintscan import (
 from openprintscan.backends import (
     diagnostics,
     imaging,
+    network,
     ocr,
     pdf_tools,
     printers,
@@ -211,6 +212,8 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
 
         self.printers_list: list[printers.PrinterInfo] = []
         self.scanners_list: list[scanners.ScannerInfo] = []
+        self._combo_scanners: list[scanners.ScannerInfo] = []
+        self.scanner_hints: list[scanners.ScannerDriverHint] = []
         self.current_supplies: list[printers.SupplyLevel] = []
         self.scan_pages: list[str] = []
         self.selected_scan_idx: int = -1
@@ -549,11 +552,23 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
 
     def _active_scanner(self) -> Optional[scanners.ScannerInfo]:
         real_s, _ = scanners.split_real_and_virtual_scanners(self.scanners_list)
+        pool = scanners.selectable_scanners(self.scanners_list)
         if self.app_settings.default_scanner:
-            for s in self.scanners_list:
+            # Never let a previously saved virtual/webcam device override real hardware.
+            for s in real_s:
                 if s.device == self.app_settings.default_scanner:
                     return s
-        return real_s[0] if real_s else (self.scanners_list[0] if self.scanners_list else None)
+            if not real_s:
+                for s in pool:
+                    if s.device == self.app_settings.default_scanner:
+                        return s
+        return pool[0] if pool else None
+
+    def _scanner_for_combo(self, combo: Adw.ComboRow) -> Optional[scanners.ScannerInfo]:
+        idx = combo.get_selected()
+        if 0 <= idx < len(self._combo_scanners):
+            return self._combo_scanners[idx]
+        return None
 
     def _log_activity(self, kind: str, summary: str, path: str = "") -> None:
         settings.record_activity(self.app_settings, kind, summary, path)
@@ -701,7 +716,7 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             ("Copy", "Regular copy & front/back ID card copy", "edit-copy-symbolic", "ops-badge-teal", "copy"),
             ("Workflows", "One-click saved presets for repeat jobs", "format-unordered-list-symbolic", "ops-badge-amber", "workflows"),
             ("PDF & OCR Tools", "Merge, split, shrink, watermark & OCR", "document-edit-symbolic", "ops-badge-purple", "tools"),
-            ("Status & Queue", "Printers, print queue & diagnostics", "gnome-system-monitor-symbolic", "ops-badge-slate", "devices"),
+            ("Status & Queue", "Printers, Wi-Fi setup, queue & diagnostics", "gnome-system-monitor-symbolic", "ops-badge-slate", "devices"),
         ]
         self._hub_tile_buttons = []
         self._tile_targets: dict[str, Gtk.Button] = {}
@@ -882,21 +897,27 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             description="OpenPrintScan uses CUPS (IPP Everywhere) and SANE (AirScan/eSCL) for driverless setup.",
         )
         p_items = [p.name for p in self.printers_list] or ["(No printers found)"]
-        s_items = [
-            f"{s.description}{' (Virtual test device)' if s.is_virtual else ''}"
-            for s in self.scanners_list
-        ] or ["(No scanners found)"]
+        selectable = scanners.selectable_scanners(self.scanners_list)
+        s_items = [s.display_label() for s in selectable] or ["(No real scanner found)"]
         p_row = _make_string_combo("Printer", p_items)
         s_row = _make_string_combo("Scanner", s_items)
         ap = self._active_printer()
         if ap and ap.name in p_items:
             p_row.set_selected(p_items.index(ap.name))
+        asc = self._active_scanner()
+        if asc and asc.display_label() in s_items:
+            s_row.set_selected(s_items.index(asc.display_label()))
         dev_grp.add(p_row)
         dev_grp.add(s_row)
 
-        disc_btn = Gtk.Button(label="Search LAN Printers & Scanners")
+        disc_box = Gtk.Box(spacing=8, homogeneous=True)
+        disc_btn = Gtk.Button(label="Search Wi-Fi / LAN")
         disc_btn.connect("clicked", lambda *_: (self._discover_network(), self._navigate("devices"), dlg.destroy()))
-        dev_grp.add(disc_btn)
+        ip_btn = Gtk.Button(label="Add Wi-Fi by IP…")
+        ip_btn.connect("clicked", lambda *_: (dlg.destroy(), self._show_add_wifi_dialog()))
+        disc_box.append(disc_btn)
+        disc_box.append(ip_btn)
+        dev_grp.add(disc_box)
         area.append(dev_grp)
 
         # Step 2: Defaults
@@ -916,6 +937,8 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
                 title="Troubleshooting Checklist",
                 description="If your device does not appear yet:",
             )
+            for h in self.scanner_hints:
+                tr_grp.add(Adw.ActionRow(title=h.summary, subtitle=h.detail))
             for title, detail in [
                 ("Power & connection", "Confirm the USB cable is plugged in securely or both devices share the same Wi-Fi network."),
                 ("CUPS printing service", "Open http://localhost:631 or run: sudo systemctl enable --now cups"),
@@ -931,8 +954,8 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
                 p_val = _combo_value(p_row)
                 self.app_settings.default_printer = "" if p_val.startswith("(") else p_val
                 s_idx = s_row.get_selected()
-                if self.scanners_list and 0 <= s_idx < len(self.scanners_list):
-                    self.app_settings.default_scanner = self.scanners_list[s_idx].device
+                if selectable and 0 <= s_idx < len(selectable):
+                    self.app_settings.default_scanner = selectable[s_idx].device
                 else:
                     self.app_settings.default_scanner = ""
                 self.app_settings.scan_paper_size = _combo_value(paper_row) or "A4"
@@ -1011,27 +1034,37 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             badge_txt = f"{ap.name} · {title}"
 
         self._update_machine_illustration(status_kind)
-        self.home_scanner_label.set_label(scanners.format_scanner_count(self.scanners_list))
+        if not real_s and self.scanner_hints:
+            self.home_scanner_label.set_label(f"0 scanners · {self.scanner_hints[0].summary}")
+        else:
+            self.home_scanner_label.set_label(scanners.format_scanner_count(self.scanners_list))
 
-        # Disable print/copy/test controls cleanly when 0 printers exist!
+        # Disable print/copy/test controls cleanly when 0 printers or 0 real scanners exist!
         self.home_test_page_btn.set_sensitive(has_prn)
         self.home_test_page_btn.set_tooltip_text(
             "Print a diagnostic calibration page (Ctrl+Shift+T)" if has_prn else "Add a printer first"
         )
         self.print_go_btn.set_sensitive(has_prn)
         self.print_go_btn.set_tooltip_text("" if has_prn else "Add a printer first")
-        self.copy_btn.set_sensitive(has_prn and bool(self.scanners_list))
+        self.copy_btn.set_sensitive(has_prn and bool(real_s))
+        self.copy_btn.set_tooltip_text(
+            "" if (has_prn and real_s) else ("Add a printer first" if not has_prn else "Connect a real scanner first")
+        )
 
         if not has_prn:
             self._tile_sublabels["print"].set_label("Add a printer first to print")
             self._tile_sublabels["copy"].set_label("Add a printer first to copy")
+        elif not real_s:
+            self._tile_sublabels["print"].set_label("Documents, photos, page layouts & watermarks")
+            self._tile_sublabels["copy"].set_label("Connect a real scanner to copy")
         else:
             self._tile_sublabels["print"].set_label("Documents, photos, page layouts & watermarks")
             self._tile_sublabels["copy"].set_label("Regular copy & front/back ID card copy")
 
         health_label, _hk = diagnostics.system_health_summary(len(self.printers_list), self.scanners_list)
         self.kpi_health.set_label(health_label)
-        self.kpi_scanners.set_label(f"{len(real_s)} (+test)" if (not real_s and virt_s) else str(len(real_s)))
+        test_only = [s for s in virt_s if s.virtual_kind != "webcam"]
+        self.kpi_scanners.set_label(f"{len(real_s)} (+test)" if (not real_s and test_only) else str(len(real_s)))
 
         for b in self._machine_badges:
             b.set_label(badge_txt)
@@ -1464,6 +1497,7 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
 
         sg = Adw.PreferencesGroup(title="Scan Settings")
         self.scan_device_row = _make_string_combo("Scanner", ["(No scanner found)"])
+        self.scan_device_row.connect("notify::selected", lambda *_: self._refresh_active_scanner_caps())
         self.scan_source_row = _make_string_combo("Source", ["Flatbed", "ADF", "Automatic Document Feeder", "Default"])
         self.scan_dpi_row = _make_string_combo("Sharpness (DPI)", ["150", "200", "300", "600", "1200"])
         self.scan_dpi_row.set_selected(2)
@@ -1526,8 +1560,8 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
         self.scan_btn = Gtk.Button(label="Scan")
         self.scan_btn.add_css_class("ops-primary-btn")
         self.scan_btn.connect("clicked", self._do_scan_page)
-        adf_btn = Gtk.Button(label="Scan Feeder")
-        adf_btn.connect("clicked", self._do_adf_batch_scan)
+        self.scan_adf_btn = Gtk.Button(label="Scan Feeder")
+        self.scan_adf_btn.connect("clicked", self._do_adf_batch_scan)
         save_btn = Gtk.Button(label="Save PDF")
         save_btn.connect("clicked", lambda *_: self._export_scan("pdf"))
         tiff_btn = Gtk.Button(label="Save TIFF")
@@ -1550,8 +1584,43 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             "scanner-symbolic",
             body,
             self.scan_status,
-            [add_img_btn, save_btn, tiff_btn, ocr_btn, pdfa_btn, split_btn, email_btn, to_print_btn, adf_btn, self.scan_btn],
+            [add_img_btn, save_btn, tiff_btn, ocr_btn, pdfa_btn, split_btn, email_btn, to_print_btn, self.scan_adf_btn, self.scan_btn],
         )
+
+    def _refresh_active_scanner_caps(self) -> None:
+        sc = self._scanner_for_combo(self.scan_device_row)
+        if not sc or sc.is_virtual:
+            return
+        dev = sc.device
+
+        def _probe() -> scanners.ScannerCapabilities:
+            return scanners.probe_scanner_capabilities(dev)
+
+        def _apply(res: object) -> None:
+            caps = res  # type: ignore[assignment]
+            cur = self._scanner_for_combo(self.scan_device_row)
+            if not cur or cur.device != dev:
+                return
+            if caps.sources:
+                cur_src = _combo_value(self.scan_source_row)
+                prefer_src = scanners.resolve_scan_source(cur_src, caps.sources) or caps.sources[0]
+                _set_combo_items(self.scan_source_row, caps.sources, prefer=prefer_src)
+                has_adf = any(("adf" in s.lower() or "feeder" in s.lower() or "automatic" in s.lower()) for s in caps.sources)
+                self.scan_adf_btn.set_sensitive(has_adf)
+                self.scan_adf_btn.set_tooltip_text(
+                    "Scan multiple pages from feeder" if has_adf else "This scanner has no Automatic Document Feeder (flatbed only)"
+                )
+            if caps.resolutions:
+                cur_dpi = _combo_value(self.scan_dpi_row) or "300"
+                # Keep practical everyday DPIs plus whatever else the device supports.
+                dpi_items = [str(d) for d in caps.resolutions]
+                try:
+                    prefer_dpi = str(scanners.resolve_scan_resolution(int(cur_dpi), caps.resolutions))
+                except ValueError:
+                    prefer_dpi = str(scanners.resolve_scan_resolution(300, caps.resolutions))
+                _set_combo_items(self.scan_dpi_row, dpi_items, prefer=prefer_dpi)
+
+        _run_async(_probe, _apply)
 
     def _apply_scan_profile(self, key: str) -> None:
         prof = workflows.SCAN_PROFILES.get(key)
@@ -1560,9 +1629,17 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
         modes = ["Color", "Gray", "Lineart"]
         if prof["mode"] in modes:
             self.scan_mode_row.set_selected(modes.index(str(prof["mode"])))
-        dpis = ["150", "200", "300", "600", "1200"]
-        if str(prof["resolution"]) in dpis:
-            self.scan_dpi_row.set_selected(dpis.index(str(prof["resolution"])))
+        model = self.scan_dpi_row.get_model()
+        dpi_items = [model.get_item(i).get_string() for i in range(model.get_n_items())] if model else []
+        target_dpi = str(prof["resolution"])
+        if target_dpi in dpi_items:
+            self.scan_dpi_row.set_selected(dpi_items.index(target_dpi))
+        elif dpi_items:
+            avail = [int(x) for x in dpi_items if x.isdigit()]
+            if avail:
+                nearest = str(scanners.resolve_scan_resolution(int(target_dpi), avail))
+                if nearest in dpi_items:
+                    self.scan_dpi_row.set_selected(dpi_items.index(nearest))
         self.scan_trim_switch.set_active(bool(prof["auto_trim"]))
         self.scan_deskew_switch.set_active(bool(prof["deskew"]))
         self.scan_compress_switch.set_active(bool(prof["compress"]))
@@ -1780,11 +1857,12 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
         self._navigate("print")
 
     def _do_scan_page(self, *_args: object) -> None:
-        idx = self.scan_device_row.get_selected()
-        if not self.scanners_list or idx >= len(self.scanners_list):
-            self.toast("No scanner detected. Connect a scanner or drop an image file.")
+        sc = self._scanner_for_combo(self.scan_device_row)
+        if not sc:
+            msg = self.scanner_hints[0].detail if self.scanner_hints else "No real scanner detected. Connect a scanner or drop an image file."
+            self.toast(msg)
             return
-        device = self.scanners_list[idx].device
+        device = sc.device
         opts = scanners.ScanOptions(
             device=device,
             resolution=int(_combo_value(self.scan_dpi_row) or "300"),
@@ -1821,11 +1899,12 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
         _run_async(_work, _done)
 
     def _do_adf_batch_scan(self, *_args: object) -> None:
-        idx = self.scan_device_row.get_selected()
-        if not self.scanners_list or idx >= len(self.scanners_list):
-            self.toast("No scanner detected for feeder scan.")
+        sc = self._scanner_for_combo(self.scan_device_row)
+        if not sc:
+            msg = self.scanner_hints[0].detail if self.scanner_hints else "No real scanner detected for feeder scan."
+            self.toast(msg)
             return
-        device = self.scanners_list[idx].device
+        device = sc.device
         opts = scanners.ScanOptions(
             device=device,
             resolution=int(_combo_value(self.scan_dpi_row) or "300"),
@@ -1993,14 +2072,15 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             self.toast("Add a printer first.")
             self._show_setup_assistant()
             return
-        sidx = self.copy_scanner_row.get_selected()
-        if not self.scanners_list or sidx >= len(self.scanners_list):
-            self.toast("No scanner available for Copy.")
+        sc = self._scanner_for_combo(self.copy_scanner_row)
+        if not sc:
+            msg = self.scanner_hints[0].detail if self.scanner_hints else "No real scanner available for Copy."
+            self.toast(msg)
             return
         pname = _combo_value(self.copy_printer_row)
         mode_map = ["Color", "Gray", "Lineart"]
         s_opts = scanners.ScanOptions(
-            device=self.scanners_list[sidx].device,
+            device=sc.device,
             resolution=int(_combo_value(self.copy_dpi_row) or "300"),
             mode=mode_map[self.copy_color_row.get_selected()],
             paper_size=_combo_value(self.copy_paper_row) or "A4",
@@ -2029,7 +2109,8 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
 
         def _done(res: object) -> None:
             ok, msg = res  # type: ignore[misc]
-            self.copy_btn.set_sensitive(bool(self.printers_list))
+            real_now, _ = scanners.split_real_and_virtual_scanners(self.scanners_list)
+            self.copy_btn.set_sensitive(bool(self.printers_list) and bool(real_now))
             self.copy_status.set_label(msg)
             self.toast(msg)
             if ok:
@@ -2039,11 +2120,12 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
         _run_async(_work, _done)
 
     def _do_id_card_copy(self, *_args: object) -> None:
-        sidx = self.copy_scanner_row.get_selected()
-        if not self.scanners_list or sidx >= len(self.scanners_list):
-            self.toast("No scanner detected for ID card copy.")
+        sc = self._scanner_for_combo(self.copy_scanner_row)
+        if not sc:
+            msg = self.scanner_hints[0].detail if self.scanner_hints else "No real scanner detected for ID card copy."
+            self.toast(msg)
             return
-        dev = self.scanners_list[sidx].device
+        dev = sc.device
         front_png = os.path.join(self.scan_temp_dir, "id_front.png")
         back_png = os.path.join(self.scan_temp_dir, "id_back.png")
         sheet_pdf = os.path.join(self.scan_temp_dir, "id_card_sheet.pdf")
@@ -2599,12 +2681,18 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
         net_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         net_card.add_css_class("ops-panel")
         self.net_group = Adw.PreferencesGroup(
-            title="Find Network Devices",
-            description="Searches your local Wi-Fi/LAN for driverless printers and AirScan scanners.",
+            title="Wi-Fi & Network Devices",
+            description=network.wifi_connection_summary(),
         )
-        scan_net_btn = Gtk.Button(label="Search LAN", valign=Gtk.Align.CENTER)
+        net_hdr_btns = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        add_ip_btn = Gtk.Button(label="Add by IP…")
+        add_ip_btn.connect("clicked", self._show_add_wifi_dialog)
+        scan_net_btn = Gtk.Button(label="Search Wi-Fi / LAN")
+        scan_net_btn.add_css_class("ops-primary-btn")
         scan_net_btn.connect("clicked", self._discover_network)
-        self.net_group.set_header_suffix(scan_net_btn)
+        net_hdr_btns.append(add_ip_btn)
+        net_hdr_btns.append(scan_net_btn)
+        self.net_group.set_header_suffix(net_hdr_btns)
         net_card.append(self.net_group)
         box.append(net_card)
 
@@ -2653,21 +2741,178 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
         self.toast("Diagnostic report copied (personal paths removed).")
 
     def _discover_network(self, *_args: object) -> None:
-        self.toast("Searching local network for printers and scanners…")
+        self.net_group.set_description(f"{network.wifi_connection_summary()} · Scanning…")
+        self.toast("Searching Wi-Fi / local network for printers and scanners…")
 
         def _done(res: object) -> None:
             devices = res  # type: ignore[assignment]
+            self.net_group.set_description(network.wifi_connection_summary())
             self._clear_rows(self.net_group)
             if not printers.has_avahi():
-                self._add_row(self.net_group, Adw.ActionRow(title="Network discovery tool missing", subtitle="Install with: sudo apt install avahi-utils"))
+                self._add_row(
+                    self.net_group,
+                    Adw.ActionRow(
+                        title="Network discovery tool missing",
+                        subtitle="Install with: sudo apt install avahi-utils — or use 'Add by IP…'.",
+                    ),
+                )
                 return
             if not devices:
-                self._add_row(self.net_group, Adw.ActionRow(title="No network printers or scanners found"))
+                self._add_row(
+                    self.net_group,
+                    Adw.ActionRow(
+                        title="No Wi-Fi printers or scanners found",
+                        subtitle="Ensure devices are powered on and on the same Wi-Fi, or try 'Add by IP…'.",
+                    ),
+                )
                 return
             for d in devices:
-                self._add_row(self.net_group, Adw.ActionRow(title=d.name, subtitle=f"{d.service_type} · {d.address}:{d.port}"))
+                row = Adw.ActionRow(
+                    title=d.name,
+                    subtitle=f"{d.service_type} · {d.uri}",
+                )
+                if d.kind == "printer":
+                    ab = Gtk.Button(label="Add Printer", valign=Gtk.Align.CENTER)
+                    ab.add_css_class("ops-primary-btn")
+                    ab.connect("clicked", lambda _b, dev=d: self._add_wifi_printer_action(dev.name, dev.uri))
+                    row.add_suffix(ab)
+                else:
+                    ab = Gtk.Button(label="Add Scanner", valign=Gtk.Align.CENTER)
+                    ab.connect("clicked", lambda _b, dev=d: self._add_wifi_scanner_action(dev.name, dev.uri, dev.address, dev.model))
+                    row.add_suffix(ab)
+                self._add_row(self.net_group, row)
 
-        _run_async(printers.discover_network_devices, _done)
+        _run_async(network.discover_wifi_devices, _done)
+
+    def _add_wifi_printer_action(self, name: str, uri: str, set_default: bool = False) -> None:
+        self.toast(f"Adding Wi-Fi printer {name}…")
+
+        def _done(res: object) -> None:
+            ok, msg = res  # type: ignore[misc]
+            self.toast(msg)
+            if ok:
+                self._log_activity("print", f"Added Wi-Fi printer {network.sanitize_printer_name(name)}")
+                self.refresh_all()
+
+        _run_async(lambda: network.add_wifi_printer(name, uri, set_default=set_default), _done)
+
+    def _add_wifi_scanner_action(self, name: str, uri: str, address: str = "", model: str = "") -> None:
+        ok, msg = network.add_saved_wifi_scanner(name, uri, address=address, model=model)
+        self.toast(msg)
+        if ok:
+            self.refresh_all()
+
+    def _confirm_remove_printer(self, printer_name: str) -> None:
+        dlg = Gtk.Dialog(title="Remove Printer", transient_for=self, modal=True)
+        dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Remove", Gtk.ResponseType.OK)
+        lbl = Gtk.Label(
+            label=f"Remove '{printer_name}' from CUPS?\nYou can re-add it later via Setup Assistant or Wi-Fi search.",
+            wrap=True,
+            margin_top=16,
+            margin_bottom=14,
+            margin_start=18,
+            margin_end=18,
+        )
+        dlg.get_content_area().append(lbl)
+
+        def _resp(d: Gtk.Dialog, r: int) -> None:
+            if r == Gtk.ResponseType.OK:
+                ok, msg = network.remove_printer(printer_name)
+                self.toast(msg)
+                if ok:
+                    self.refresh_all()
+            d.destroy()
+
+        dlg.connect("response", _resp)
+        dlg.present()
+
+    def _show_add_wifi_dialog(self, *_args: object) -> None:
+        dlg = Gtk.Dialog(title="Add Wi-Fi Printer or Scanner by IP", transient_for=self, modal=True)
+        dlg.set_default_size(520, 440)
+        dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+
+        area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=14, margin_bottom=12, margin_start=18, margin_end=18)
+        dlg.get_content_area().append(area)
+
+        net_lbl = Gtk.Label(label=network.wifi_connection_summary(), xalign=0)
+        net_lbl.add_css_class("dim-label")
+        area.append(net_lbl)
+
+        probe_grp = Adw.PreferencesGroup(
+            title="1. Check Printer or Scanner IP",
+            description="Checks IPP (631), JetDirect (9100), LPD (515), eSCL/AirScan, and Brother (54921).",
+        )
+        ip_row = Adw.EntryRow(title="IP Address or Hostname")
+        ip_row.set_text("192.168.1.")
+        probe_grp.add(ip_row)
+        check_btn = Gtk.Button(label="Check IP")
+        check_btn.add_css_class("ops-primary-btn")
+        probe_grp.add(check_btn)
+        area.append(probe_grp)
+
+        res_grp = Adw.PreferencesGroup(title="Detected Services")
+        area.append(res_grp)
+        dynamic_res: list[Gtk.Widget] = []
+
+        def _clear_probe() -> None:
+            for w in dynamic_res:
+                res_grp.remove(w)
+            dynamic_res.clear()
+
+        def _run_probe(*_a: object) -> None:
+            host = ip_row.get_text().strip()
+            if not host:
+                return
+            check_btn.set_sensitive(False)
+            _clear_probe()
+            loading = Adw.ActionRow(title=f"Checking {host}…")
+            res_grp.add(loading)
+            dynamic_res.append(loading)
+
+            def _done(res: object) -> None:
+                check_btn.set_sensitive(True)
+                _clear_probe()
+                devs = res  # type: ignore[assignment]
+                if not devs:
+                    r = Adw.ActionRow(
+                        title=f"No printer/scanner ports found on {host}",
+                        subtitle="Confirm the device is powered on, connected to Wi-Fi, and allows port 631/9100/80.",
+                    )
+                    res_grp.add(r)
+                    dynamic_res.append(r)
+                    return
+                for d in devs:
+                    r = Adw.ActionRow(title=d.service_type, subtitle=d.uri)
+                    if d.kind == "printer":
+                        b = Gtk.Button(label="Add Printer", valign=Gtk.Align.CENTER)
+                        b.add_css_class("ops-primary-btn")
+                        b.connect("clicked", lambda _b, dev=d: (self._add_wifi_printer_action(dev.name, dev.uri), dlg.destroy()))
+                        r.add_suffix(b)
+                    elif d.protocol == "brother-net" and network.has_brsaneconfig():
+                        b = Gtk.Button(label="Setup Hint", valign=Gtk.Align.CENTER)
+                        b.connect(
+                            "clicked",
+                            lambda _b, ip=d.address: self.toast(
+                                f"Run: sudo brsaneconfig4 -a name=Brother_WiFi model=<MODEL> ip={ip}"
+                            ),
+                        )
+                        r.add_suffix(b)
+                    else:
+                        b = Gtk.Button(label="Add Scanner", valign=Gtk.Align.CENTER)
+                        b.connect(
+                            "clicked",
+                            lambda _b, dev=d: (self._add_wifi_scanner_action(dev.name, dev.uri, dev.address), dlg.destroy()),
+                        )
+                        r.add_suffix(b)
+                    res_grp.add(r)
+                    dynamic_res.append(r)
+
+            _run_async(lambda: network.probe_ip_device(host), _done)
+
+        check_btn.connect("clicked", _run_probe)
+        dlg.connect("response", lambda d, _r: d.destroy())
+        dlg.present()
 
     def _add_row(self, grp: Adw.PreferencesGroup, row: Gtk.Widget) -> None:
         grp.add(row)
@@ -2678,16 +2923,19 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             grp.remove(row)
 
     def refresh_all(self) -> None:
-        def _fetch() -> tuple[list[printers.PrinterInfo], list[scanners.ScannerInfo], str, list[printers.PrintJob]]:
+        def _fetch() -> tuple[list[printers.PrinterInfo], list[scanners.ScannerInfo], str, list[printers.PrintJob], list[scanners.ScannerDriverHint]]:
             ps = printers.list_printers()
             ss, serr = scanners.list_scanners()
+            hints = scanners.detect_installed_scanner_hints([p.name for p in ps], ss)
             js = printers.list_jobs()
-            return ps, ss, serr, js
+            return ps, ss, serr, js, hints
 
         def _apply(res: object) -> None:
-            ps, ss, serr, js = res  # type: ignore[misc]
+            ps, ss, serr, js, hints = res  # type: ignore[misc]
             self.printers_list = ps
             self.scanners_list = ss
+            self.scanner_hints = hints
+            self._combo_scanners = scanners.selectable_scanners(ss)
 
             self.kpi_printers.set_label(str(len(ps)))
             self.kpi_jobs.set_label(str(len(js)))
@@ -2697,17 +2945,15 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
             _set_combo_items(self.print_printer_row, p_names, prefer=ap.name if ap else p_names[0])
             _set_combo_items(self.copy_printer_row, p_names, prefer=ap.name if ap else p_names[0])
 
-            s_labels = [
-                f"{s.description}{' (Virtual test device)' if s.is_virtual else ''}"
-                for s in ss
-            ] or ["(No scanner found)"]
+            s_labels = [s.display_label() for s in self._combo_scanners] or ["(No real scanner found)"]
             asc = self._active_scanner()
-            prefer_s = f"{asc.description}{' (Virtual test device)' if asc.is_virtual else ''}" if asc else s_labels[0]
+            prefer_s = asc.display_label() if asc else s_labels[0]
             _set_combo_items(self.scan_device_row, s_labels, prefer=prefer_s)
             _set_combo_items(self.copy_scanner_row, s_labels, prefer=prefer_s)
 
             self.dev_status.set_label(f"{len(ps)} printer(s) · {scanners.format_scanner_count(ss)} · {len(js)} queued job(s)")
             self._sync_machine_ui()
+            self._refresh_active_scanner_caps()
             self._refresh_supplies()
 
             self._clear_rows(self.printers_group)
@@ -2735,20 +2981,37 @@ class OpenPrintScanWindow(Adw.ApplicationWindow):
                 tp_btn = Gtk.Button(label="Test Page")
                 tp_btn.add_css_class("flat")
                 tp_btn.connect("clicked", lambda _b, name=p.name: self._print_test_page(printer_name=name))
+                rm_btn = Gtk.Button(label="Remove")
+                rm_btn.add_css_class("flat")
+                rm_btn.connect("clicked", lambda _b, name=p.name: self._confirm_remove_printer(name))
                 btns.append(tog_btn)
                 btns.append(tp_btn)
+                btns.append(rm_btn)
                 row.add_suffix(btns)
                 self._add_row(self.printers_group, row)
 
             self._clear_rows(self.scanners_group)
-            if not ss:
-                self._add_row(
-                    self.scanners_group,
-                    Adw.ActionRow(title="No scanners detected", subtitle=serr or "Connect a USB scanner or install sane-airscan."),
-                )
+            real_s, _ = scanners.split_real_and_virtual_scanners(ss)
+            if not real_s:
+                if hints:
+                    for h in hints:
+                        self._add_row(self.scanners_group, Adw.ActionRow(title=h.summary, subtitle=h.detail))
+                else:
+                    self._add_row(
+                        self.scanners_group,
+                        Adw.ActionRow(title="No real scanners detected", subtitle=serr or "Connect a USB scanner or install sane-airscan."),
+                    )
             for s in ss:
-                label = s.description + (" (Virtual test device)" if s.is_virtual else "")
-                self._add_row(self.scanners_group, Adw.ActionRow(title=label, subtitle=s.device))
+                row = Adw.ActionRow(title=s.display_label(), subtitle=s.device)
+                if s.description.endswith(" (Wi-Fi)"):
+                    rm_s = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER)
+                    rm_s.add_css_class("flat")
+                    rm_s.connect(
+                        "clicked",
+                        lambda _b, uri=s.device: (self.toast(network.remove_saved_wifi_scanner(uri)[1]), self.refresh_all()),
+                    )
+                    row.add_suffix(rm_s)
+                self._add_row(self.scanners_group, row)
 
             self._populate_jobs(js)
 

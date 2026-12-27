@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import tempfile
@@ -12,7 +13,7 @@ from unittest import mock
 from PIL import Image, ImageDraw
 
 from openprintscan import APP_AUTHOR, APP_CREDIT, main as ops_main
-from openprintscan.backends import diagnostics, imaging, ocr, pdf_tools, printers, scanners, settings, watcher, workflows
+from openprintscan.backends import diagnostics, imaging, network, ocr, pdf_tools, printers, scanners, settings, watcher, workflows
 
 
 class TestPrintersBackend(unittest.TestCase):
@@ -113,6 +114,68 @@ class TestScannersBackend(unittest.TestCase):
         res = scanners.parse_scanimage_list(out)
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0].device, "escl:http://192.168.1.50:80")
+
+    def test_brother_dcpt310_caps_and_mode_resolution(self) -> None:
+        raw = "brother4:bus2;dev1\tBrother\tDCP-T310\tUSB scanner\n"
+        devs = scanners.parse_scanimage_list(raw)
+        self.assertEqual(len(devs), 1)
+        self.assertEqual(devs[0].description, "Brother DCP-T310 (USB scanner)")
+
+        help_text = (
+            "Options specific to device `brother4:bus2;dev1':\n"
+            "    --mode Black & White|Gray[Error Diffusion]|True Gray|24bit Color[Fast] [24bit Color[Fast]]\n"
+            "        Select the scan mode\n"
+            "    --resolution 100|150|200|300|400|600|1200|2400|4800|9600dpi [200]\n"
+            "        Sets the resolution of the scanned image.\n"
+            "    --source FlatBed [FlatBed]\n"
+            "        Selects the scan source (such as a document-feeder).\n"
+        )
+        caps = scanners.parse_scanner_capabilities(help_text)
+        self.assertEqual(
+            caps.modes,
+            ["Black & White", "Gray[Error Diffusion]", "True Gray", "24bit Color[Fast]"],
+        )
+        self.assertEqual(caps.resolutions, [100, 150, 200, 300, 400, 600, 1200, 2400, 4800, 9600])
+        self.assertEqual(caps.sources, ["FlatBed"])
+
+        self.assertEqual(scanners.resolve_scan_mode("Color", caps.modes), "24bit Color[Fast]")
+        self.assertEqual(scanners.resolve_scan_mode("Gray", caps.modes), "True Gray")
+        self.assertEqual(scanners.resolve_scan_mode("Lineart", caps.modes), "Black & White")
+        self.assertEqual(scanners.resolve_scan_source("Flatbed", caps.sources), "FlatBed")
+        self.assertEqual(scanners.resolve_scan_source("Default", caps.sources), "FlatBed")
+        self.assertEqual(scanners.resolve_scan_source("ADF", caps.sources), "")
+        self.assertEqual(scanners.resolve_scan_resolution(150, caps.resolutions), 150)
+        self.assertEqual(scanners.resolve_scan_resolution(600, caps.resolutions), 600)
+        self.assertEqual(scanners.resolve_scan_resolution(1200, caps.resolutions), 1200)
+        self.assertEqual(scanners.resolve_scan_resolution(250, caps.resolutions), 200)
+
+        for dpi in (150, 200, 300, 600, 1200):
+            cmd = scanners.build_scan_command(
+                scanners.ScanOptions(device="brother4:bus2;dev1", resolution=dpi, mode="Color", source="Default"),
+                "/tmp/out.png",
+                caps=caps,
+            )
+            self.assertIn("24bit Color[Fast]", cmd)
+            self.assertIn("FlatBed", cmd)
+            self.assertIn(str(dpi), cmd)
+
+        # Range-based resolution parsing
+        range_caps = scanners.parse_scanner_capabilities("    --resolution 50..600dpi [300]\n")
+        self.assertIn(150, range_caps.resolutions)
+        self.assertIn(600, range_caps.resolutions)
+        self.assertNotIn(1200, range_caps.resolutions)
+
+        # Flatbed-only ADF error message
+        with (
+            mock.patch("openprintscan.backends.scanners.has_sane", return_value=True),
+            mock.patch("openprintscan.backends.scanners.probe_scanner_capabilities", return_value=caps),
+        ):
+            pages, err = scanners.scan_adf_batch(
+                scanners.ScanOptions(device="brother4:bus2;dev1", resolution=300, mode="Color", source="ADF"),
+                "/tmp/unused_adf_dir",
+            )
+            self.assertEqual(pages, [])
+            self.assertIn("Automatic Document Feeder", err)
 
     def test_build_scan_command(self) -> None:
         opts = scanners.ScanOptions(
@@ -271,11 +334,73 @@ class TestOcrWorkflowsAndCli(unittest.TestCase):
         res = scanners.parse_scanimage_list(out)
         self.assertEqual(len(res), 1)
         self.assertTrue(res[0].is_virtual)
+        self.assertEqual(res[0].virtual_kind, "test")
         self.assertEqual(scanners.format_scanner_count(res), "0 scanners (virtual test device available)")
 
-        real_out = "airscan:e0:Office\tBrother\tMFC-L2750DW\tBrother MFC-L2750DW\n"
-        both = res + scanners.parse_scanimage_list(real_out)
+        cam_out = "v4l:/dev/video0\tNoname\tIntegrated_Webcam_HD: Integrate\tvirtual device\n"
+        cam = scanners.parse_scanimage_list(cam_out)
+        self.assertEqual(len(cam), 1)
+        self.assertTrue(cam[0].is_virtual)
+        self.assertTrue(cam[0].is_webcam)
+        self.assertEqual(scanners.format_scanner_count(cam), "0 scanners (webcam detected, not a scanner)")
+        self.assertEqual(scanners.selectable_scanners(cam), [])
+        self.assertIn("Webcam", cam[0].display_label())
+
+        real_out = "brother4:bus3;dev5\tBrother\tDCP-T310\tBrother DCP-T310 USB scanner\n"
+        mixed = scanners.parse_scanimage_list(cam_out + real_out)
+        self.assertEqual(mixed[0].device, "brother4:bus3;dev5")
+        self.assertEqual(scanners.format_scanner_count(mixed), "1 scanner")
+        self.assertEqual([s.device for s in scanners.selectable_scanners(mixed)], ["brother4:bus3;dev5"])
+
+        both = res + scanners.parse_scanimage_list("airscan:e0:Office\tBrother\tMFC-L2750DW\tBrother MFC-L2750DW\n")
         self.assertIn("1 scanner", scanners.format_scanner_count(both))
+
+    def test_brother_driver_hints_and_fallback(self) -> None:
+        cam = scanners.parse_scanimage_list("v4l:/dev/video0\tNoname\tCam\tvirtual device\n")
+        with (
+            mock.patch("openprintscan.backends.scanners._brother_driver_installed", return_value="brscan4"),
+            mock.patch("openprintscan.backends.scanners._brother_backend_enabled_in_dll", return_value=True),
+            mock.patch("openprintscan.backends.scanners._brother_supported_models", return_value=["DCP-T310", "DCP-T510W"]),
+            mock.patch("openprintscan.backends.scanners._brother_usb_devices_present", return_value=[]),
+        ):
+            hints = scanners.detect_installed_scanner_hints(["DCPT310"], cam)
+            self.assertEqual(len(hints), 1)
+            self.assertIn("DCP-T310", hints[0].summary)
+            self.assertIn("USB", hints[0].detail)
+
+        with (
+            mock.patch("openprintscan.backends.scanners._brother_driver_installed", return_value="brscan4"),
+            mock.patch("openprintscan.backends.scanners._brother_backend_enabled_in_dll", return_value=True),
+            mock.patch("openprintscan.backends.scanners._brother_supported_models", return_value=["DCP-T310"]),
+            mock.patch("openprintscan.backends.scanners._brother_usb_devices_present", return_value=["Bus 003 Device 009: ID 04f9:040f Brother Industries, Ltd"]),
+            mock.patch("openprintscan.backends.scanners._user_in_scanner_group", return_value=False),
+        ):
+            hints_usb = scanners.detect_installed_scanner_hints(["DCPT310"], cam)
+            self.assertEqual(len(hints_usb), 1)
+            self.assertEqual(hints_usb[0].severity, "warn")
+            self.assertIn("scanner", hints_usb[0].detail)
+
+        # Fallback from scanimage -f to scanimage -L
+        r_empty = mock.Mock(returncode=0, stdout=b"", stderr=b"")
+        r_list = mock.Mock(returncode=0, stdout=b"device `brother4:bus3;dev5' is a Brother DCP-T310 USB scanner\n", stderr=b"")
+        with (
+            mock.patch("openprintscan.backends.scanners.has_sane", return_value=True),
+            mock.patch("openprintscan.backends.scanners._run", side_effect=[r_empty, r_list]),
+        ):
+            found, err = scanners.list_scanners()
+            self.assertEqual(err, "")
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0].device, "brother4:bus3;dev5")
+
+        # Crash reporting when backend aborts
+        r_crash = mock.Mock(returncode=-6, stdout=b"", stderr=b"bugchk_free(ptr=(nil))")
+        with (
+            mock.patch("openprintscan.backends.scanners.has_sane", return_value=True),
+            mock.patch("openprintscan.backends.scanners._run", side_effect=[r_crash, r_crash]),
+        ):
+            found, err = scanners.list_scanners()
+            self.assertEqual(found, [])
+            self.assertIn("crashed", err.lower())
 
     def test_diagnostics_svg_errors_and_redaction(self) -> None:
         self.assertIn("#9a9996", diagnostics.render_machine_svg("off"))
@@ -408,6 +533,67 @@ class TestOcrWorkflowsAndCli(unittest.TestCase):
         self.assertEqual(APP_AUTHOR, "Upangshu Basak")
         self.assertIn("Upangshu Basak", APP_CREDIT)
 
+    def test_wifi_discovery_setup_and_cli(self) -> None:
+        self.assertEqual(network.sanitize_printer_name("Brother DCP-T520W (Home)!"), "Brother_DCP-T520W_Home")
+
+        raw = (
+            '=;wlp0s20f3;IPv6;Brother\\032DCP-T520W;_ipp._tcp;local;brw.local;fe80::1;631;"rp=ipp/print" "ty=Brother DCP-T520W"\n'
+            '=;wlp0s20f3;IPv4;Brother\\032DCP-T520W;_ipp._tcp;local;brw.local;192.168.1.50;631;"rp=ipp/print" "ty=Brother DCP-T520W"\n'
+            '=;wlp0s20f3;IPv4;Brother\\032DCP-T520W;_uscan._tcp;local;brw.local;192.168.1.50;80;"rs=eSCL" "ty=Brother DCP-T520W"\n'
+        )
+        devs = network.parse_avahi_output(raw)
+        self.assertEqual(len(devs), 2)
+        self.assertEqual(devs[0].kind, "printer")
+        self.assertEqual(devs[0].uri, "ipp://192.168.1.50:631/ipp/print")
+        self.assertFalse(devs[0].is_ipv6)
+        self.assertEqual(devs[1].kind, "scanner")
+        self.assertEqual(devs[1].uri, "escl:http://192.168.1.50:80/eSCL")
+
+        cmd, q = network.build_lpadmin_command("Brother DCP-T520W", "ipp://192.168.1.50:631/ipp/print")
+        self.assertIsNotNone(cmd)
+        self.assertEqual(q, "Brother_DCP-T520W")
+        self.assertIn("everywhere", cmd)
+        bad_cmd, bad_msg = network.build_lpadmin_command("Bad", "file:///etc/passwd")
+        self.assertIsNone(bad_cmd)
+        self.assertIn("Invalid", bad_msg)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}):
+                ok, _ = network.add_saved_wifi_scanner("Home Wi-Fi", "http://192.168.1.50:80/eSCL", address="192.168.1.50")
+                self.assertTrue(ok)
+                saved = network.load_saved_wifi_scanners()
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0].device_uri, "escl:http://192.168.1.50:80/eSCL")
+                ok_rm, _ = network.remove_saved_wifi_scanner("escl:http://192.168.1.50:80/eSCL")
+                self.assertTrue(ok_rm)
+                self.assertEqual(network.load_saved_wifi_scanners(), [])
+
+        with (
+            mock.patch("openprintscan.backends.network._tcp_open", side_effect=lambda _h, p, timeout=1.5: p in (631, 80, 54921)),
+            mock.patch("openprintscan.backends.network._probe_escl_endpoint", return_value=True),
+        ):
+            probed = network.probe_ip_device("192.168.1.50")
+            uris = [d.uri for d in probed]
+            self.assertIn("ipp://192.168.1.50:631/ipp/print", uris)
+            self.assertIn("escl:http://192.168.1.50:80/eSCL", uris)
+            self.assertTrue(any(d.protocol == "brother-net" for d in probed))
+
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/nmcli"),
+            mock.patch("openprintscan.backends.network._run", return_value=mock.Mock(returncode=0, stdout="yes:802-11-wireless:HomeWiFi\n")),
+        ):
+            self.assertEqual(network.wifi_connection_summary(), "Connected to Wi-Fi: HomeWiFi")
+
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}), redirect_stdout(buf):
+                rc = ops_main.main(["wifi", "status"])
+        self.assertEqual(rc, 0)
+        self.assertIn("Saved Wi-Fi scanners", buf.getvalue())
+
+    @unittest.skipUnless(importlib.util.find_spec("gi") is not None, "GTK4/PyGObject not available")
     def test_ui_module_imports_cleanly(self) -> None:
         from openprintscan.ui import app as ui_app
 

@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_NAME="openprintscan"
-VERSION="2.0.0"
+VERSION="2.1.0"
 ARCH="all"
 BUILD_ROOT="${ROOT_DIR}/build/${PKG_NAME}_${VERSION}_${ARCH}"
 DIST_DIR="${ROOT_DIR}/dist"

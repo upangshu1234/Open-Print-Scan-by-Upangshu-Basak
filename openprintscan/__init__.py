@@ -2,7 +2,7 @@
 
 APP_ID = "io.github.openprintscan.OpenPrintScan"
 APP_NAME = "OpenPrintScan"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 APP_AUTHOR = "Upangshu Basak"
 APP_CREDIT = "Made by Upangshu Basak"
 APP_DESCRIPTION = (
