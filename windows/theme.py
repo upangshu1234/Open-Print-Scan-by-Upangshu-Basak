@@ -76,12 +76,77 @@ RADIUS_MD = 10
 RADIUS_LG = 13
 RADIUS_PILL = 999
 
-# ---------- Typography ----------
+# ---------- Typography (SF Pro-style clean Regular hierarchy via bundled Inter) ----------
+import ctypes
+import os
+import sys
+
 FONT_FAMILY = "Segoe UI"
+FONT_MEDIUM = "Segoe UI"
+FONT_SEMIBOLD = "Segoe UI"
 MONO_FAMILY = "Consolas"
+_FONTS_INITIALIZED = False
+
+
+def _fonts_dir() -> str:
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(base, "data", "fonts")
+
+
+def init_fonts() -> str:
+    """Load bundled open-source Inter TTFs privately on Windows and select the cleanest SF-Pro-style font."""
+    global FONT_FAMILY, FONT_MEDIUM, FONT_SEMIBOLD, _FONTS_INITIALIZED
+    if _FONTS_INITIALIZED:
+        return FONT_FAMILY
+    _FONTS_INITIALIZED = True
+
+    # Load bundled Inter fonts privately into this process (no admin / system install needed).
+    if os.name == "nt":
+        fdir = _fonts_dir()
+        if os.path.isdir(fdir):
+            try:
+                gdi = ctypes.windll.gdi32
+                gdi.AddFontResourceExW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
+                gdi.AddFontResourceExW.restype = ctypes.c_int
+                for name in ("Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf"):
+                    fpath = os.path.join(fdir, name)
+                    if os.path.isfile(fpath):
+                        gdi.AddFontResourceExW(fpath, 0x10, None)  # FR_PRIVATE
+            except Exception:
+                pass
+
+    try:
+        import tkinter.font as tkfont
+
+        fams = {f.lower(): f for f in tkfont.families()}
+    except Exception:
+        fams = {}
+
+    if "sf pro text" in fams:
+        FONT_FAMILY = FONT_MEDIUM = FONT_SEMIBOLD = fams["sf pro text"]
+    elif "inter" in fams:
+        FONT_FAMILY = fams["inter"]
+        FONT_MEDIUM = fams.get("inter medium", FONT_FAMILY)
+        FONT_SEMIBOLD = fams.get("inter semibold", FONT_MEDIUM)
+    elif "inter 18pt" in fams:
+        FONT_FAMILY = fams["inter 18pt"]
+        FONT_MEDIUM = fams.get("inter 18pt medium", FONT_FAMILY)
+        FONT_SEMIBOLD = FONT_MEDIUM
+    elif "segoe ui variable" in fams:
+        FONT_FAMILY = FONT_MEDIUM = FONT_SEMIBOLD = fams["segoe ui variable"]
+    else:
+        FONT_FAMILY = FONT_MEDIUM = FONT_SEMIBOLD = "Segoe UI"
+    return FONT_FAMILY
 
 
 def font(size: int = 13, weight: str = "normal") -> ctk.CTkFont:
+    # Map bold requests to crisp SemiBold / Medium when Inter is loaded (SF Pro Regular aesthetic).
+    if weight == "bold" and FONT_SEMIBOLD != FONT_FAMILY:
+        return ctk.CTkFont(family=FONT_SEMIBOLD, size=size, weight="normal")
+    if weight == "medium" and FONT_MEDIUM != FONT_FAMILY:
+        return ctk.CTkFont(family=FONT_MEDIUM, size=size, weight="normal")
+    if weight == "medium":
+        return ctk.CTkFont(family=FONT_FAMILY, size=size, weight="normal")
     return ctk.CTkFont(family=FONT_FAMILY, size=size, weight=weight)
 
 
@@ -102,7 +167,7 @@ def f_h2() -> ctk.CTkFont:
 
 
 def f_h3() -> ctk.CTkFont:
-    return font(13, "bold")
+    return font(13, "medium")
 
 
 def f_body() -> ctk.CTkFont:

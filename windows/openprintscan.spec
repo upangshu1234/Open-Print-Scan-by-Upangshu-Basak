@@ -9,6 +9,7 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 datas = [
     (os.path.join(ROOT, "data", "openprintscan.ico"), "data"),
     (os.path.join(ROOT, "data", "openprintscan.svg"), "data"),
+    (os.path.join(ROOT, "data", "fonts"), os.path.join("data", "fonts")),
 ]
 datas += collect_data_files("customtkinter")
 
@@ -43,7 +44,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="OpenPrintScan-2.2.0-win64",
+    name="OpenPrintScan-2.3.0-win64",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

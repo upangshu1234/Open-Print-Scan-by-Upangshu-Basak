@@ -54,6 +54,12 @@ Real screenshots captured on Linux running **Open Print Scan**:
 ### Earlier `v1.2.0` Home (Before `v1.3` / `v2.0` Contrast & UX Redesign)
 ![Earlier v1.2.0 Home screen](docs/screenshots/08-home-v1.2-comparison.png)
 
+### Windows Edition (`v2.3.0-windows` — Fluent UI & Bundled Inter Font)
+![Open Print Scan Windows v2.3.0 Home Hub Dark](docs/screenshots/09-win-home-dark.png)
+![Open Print Scan Windows v2.3.0 Home Hub Light](docs/screenshots/10-win-home-light.png)
+![Open Print Scan Windows v2.3.0 Shrink PDF Settings](docs/screenshots/11-win-compress-pdf.png)
+![Open Print Scan Windows v2.3.0 Scan Studio](docs/screenshots/12-win-scan-studio.png)
+
 ## What makes it different
 
 - **Linux first:** designed and built on Linux from the start using native GTK 4, libadwaita, CUPS, SANE, Poppler, Ghostscript, and Tesseract.
@@ -127,7 +133,7 @@ Real screenshots captured on Linux running **Open Print Scan**:
 | Platform | Package | Status |
 | --- | --- | --- |
 | Linux | `.deb` ([`v2.1.0-linux`](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases/tag/v2.1.0-linux)) | ✅ Supported |
-| Windows (x64) | `.exe` & Setup Installer ([`v2.1.0-windows`](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases/tag/v2.1.0-windows)) | ✅ Supported |
+| Windows (x64) | `.exe` & Setup Installer ([`v2.3.0-windows`](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases/tag/v2.3.0-windows)) | ✅ Supported |
 | macOS | — | 🚧 Planned |
 
 ## Requirements
@@ -161,11 +167,17 @@ Releases are published separately for **Linux (`.deb`)** and **Windows (`.exe`)*
 
 ### Windows (`.exe`)
 
-1. Open the latest Windows release: [`v2.1.0-windows`](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases/tag/v2.1.0-windows).
+1. Open the latest Windows release: [`v2.3.0-windows`](https://github.com/upangshu1234/Open-Print-Scan-by-Upangshu-Basak/releases/tag/v2.3.0-windows).
 2. Download either:
-   - **`OpenPrintScan-2.1.0-Setup.exe`** (installer with Start Menu & optional desktop shortcut), or
-   - **`OpenPrintScan-2.1.0-win64.exe`** (portable single-file executable, no install required).
+   - **`OpenPrintScan-2.3.0-Setup.exe`** (installer with Start Menu & optional desktop shortcut), or
+   - **`OpenPrintScan-2.3.0-win64.exe`** (portable single-file executable, no install required).
 3. If Windows SmartScreen shows *"Windows protected your PC"* (the open-source build is unsigned), click **More info → Run anyway** (you can verify checksums against `SHA256SUMS-windows.txt`).
+
+**What's new in Windows `v2.3.0-windows` (since `v2.1.0-windows`):**
+- Complete **Fluent-inspired UI/UX overhaul** with persistent left sidebar, 4×-supersampled icons, hero printer illustration, paired Light/Dark palettes, and non-blocking inline toasts.
+- **SF Pro-style clean Regular typography:** bundles open-source **Inter** (`Regular`, `Medium`, `SemiBold`, `Bold`, SIL OFL) loaded privately at runtime (automatically uses local `SF Pro Text` if installed).
+- **Dedicated per-tool settings studio** for all 10 PDF & OCR tools — including **Shrink PDF Size** with Ghostscript / Poppler+Pillow engines, DPI, JPEG quality slider, grayscale toggle, live estimated output size, and before → after % saved summary.
+- **Auto-detection fixes** for standalone Poppler (avoiding MiKTeX shims), Tesseract OCR default paths, Ghostscript (`gswin64c.exe`), UTF-8 subprocess handling, and `CREATE_NO_WINDOW` (no console flashes).
 
 ### From source (Linux)
 
@@ -245,7 +257,7 @@ openprintscan install-context-menu [--remove]            # Nautilus right-click
    python3 -m openprintscan.main
    ```
 
-3. Run the automated test suite (32 tests):
+3. Run the automated test suite (38 tests):
 
    ```bash
    python3 -m unittest discover -s tests -v
@@ -266,14 +278,18 @@ openprintscan/            # Cross-platform backends & Linux GTK 4 / libadwaita a
   backends/               # CUPS, SANE, Wi-Fi/network, Pillow, OCR, PDF, watcher, diagnostics
   ui/app.py               # GTK 4 / libadwaita hub interface
 windows/                  # Windows x64 edition (CustomTkinter + Spooler/GDI + WIA)
+  __init__.py             # Windows edition version metadata (WIN_APP_VERSION)
+  theme.py                # Fluent Light/Dark design tokens + bundled Inter font loader
+  icons.py                # 4x-supersampled vector icons & hero printer illustration
+  tool_panels.py          # Individual settings studios for all 10 PDF & OCR tools
   app_win.py              # Windows desktop hub GUI
   backends_win.py         # Windows printing, WIA scanning, Wi-Fi & diagnostics
   launcher.py             # PyInstaller entry point
-  openprintscan.spec      # PyInstaller spec
+  openprintscan.spec      # PyInstaller spec (bundles data/fonts)
   installer.iss           # Inno Setup installer script
   build_windows.bat       # Local Windows build script
 .github/workflows/        # Automated Linux (.deb) & Windows (.exe) release pipelines
-data/                     # Desktop entry, SVG & ICO icons, Nautilus script
+data/                     # Desktop entry, SVG & ICO icons, Nautilus script, fonts/ (Inter OFL)
 tests/                    # Automated unit & integration tests (Linux + Windows)
 build_deb.sh              # Reproducible .deb package builder
 pyproject.toml            # Python project metadata
@@ -293,7 +309,7 @@ LICENSE                   # MIT License
 ### Now: Linux & Windows
 
 - [x] Release OpenPrintScan `1.0.0` through `2.1.0-linux` as `.deb` packages
-- [x] Release OpenPrintScan `2.1.0-windows` as portable `.exe` and Inno Setup installer
+- [x] Release OpenPrintScan `2.1.0-windows` through `2.3.0-windows` as portable `.exe` and Inno Setup installer
 - [x] Automated separate GitHub Actions release pipelines (`v*-linux` and `v*-windows`)
 - [ ] Test Windows `.exe` with more physical USB and Wi-Fi printers/scanners on Windows 10/11
 - [ ] Publish more Linux package formats (AppImage, Flatpak, `.rpm`)

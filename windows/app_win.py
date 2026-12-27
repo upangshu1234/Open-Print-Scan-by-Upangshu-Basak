@@ -106,6 +106,7 @@ class Card(ctk.CTkFrame):
 class OpenPrintScanWinApp(ctk.CTk):
     def __init__(self) -> None:
         super().__init__()
+        t.init_fonts()
         ctk.set_appearance_mode("Light")
         ctk.set_default_color_theme("blue")
 
